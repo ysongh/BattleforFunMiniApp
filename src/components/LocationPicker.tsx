@@ -10,7 +10,7 @@ export interface Preset {
   lat: number;
 }
 
-const PRESETS: Preset[] = [
+export const PRESETS: Preset[] = [
   { name: 'NYC — Central Park',  lng: -73.9712, lat: 40.7831 },
   { name: 'Paris — Eiffel Tower', lng: 2.2945,   lat: 48.8584 },
   { name: 'London — Westminster', lng: -0.1276,  lat: 51.5074 },
@@ -18,6 +18,10 @@ const PRESETS: Preset[] = [
   { name: 'Rome — Colosseum',     lng: 12.4922,  lat: 41.8902 },
   { name: 'San Francisco — Downtown', lng: -122.4194, lat: 37.7749 },
 ];
+
+function formatCoordinate(value: number, positive: string, negative: string) {
+  return `${Math.abs(value).toFixed(4)}° ${value >= 0 ? positive : negative}`;
+}
 
 // ── Style ─────────────────────────────────────────────────────────────────
 
@@ -51,9 +55,11 @@ export default function LocationPicker({ value, onChange }: LocationPickerProps)
   const mapRef       = useRef<maplibregl.Map | null>(null);
   const markerRef    = useRef<maplibregl.Marker | null>(null);
   const onChangeRef  = useRef(onChange);
+  const valueRef     = useRef(value);
 
   // Keep latest onChange so the click handler always calls the current one.
   useEffect(() => { onChangeRef.current = onChange; }, [onChange]);
+  useEffect(() => { valueRef.current = value; }, [value]);
 
   const [display, setDisplay] = useState<[number, number]>(value);
 
@@ -69,20 +75,22 @@ export default function LocationPicker({ value, onChange }: LocationPickerProps)
       map = new maplibregl.Map({
         container: containerRef.current,
         style: MAP_STYLE,
-        center: value,
-        zoom: 3,
-        attributionControl: false,
+        center: valueRef.current,
+        zoom: 13,
+        attributionControl: { compact: true },
       });
 
-      map.once('load', () => map!.resize());
+      map.once('load', () => map?.resize());
+      map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
 
       // Drop a marker at the current value
-      markerRef.current = new maplibregl.Marker({ color: '#ef4444', draggable: true })
-        .setLngLat(value)
+      const marker = new maplibregl.Marker({ color: '#ef4444', draggable: true })
+        .setLngLat(valueRef.current)
         .addTo(map);
+      markerRef.current = marker;
 
-      markerRef.current.on('dragend', () => {
-        const { lng, lat } = markerRef.current!.getLngLat();
+      marker.on('dragend', () => {
+        const { lng, lat } = marker.getLngLat();
         setDisplay([lng, lat]);
         onChangeRef.current([lng, lat]);
       });
@@ -115,39 +123,76 @@ export default function LocationPicker({ value, onChange }: LocationPickerProps)
 
   // When the parent changes `value` (preset click), fly to that location
   useEffect(() => {
+    setDisplay(value);
     if (!mapRef.current || !markerRef.current) return;
     const [lng, lat] = value;
     const cur = markerRef.current.getLngLat();
     if (Math.abs(cur.lng - lng) < 1e-6 && Math.abs(cur.lat - lat) < 1e-6) return;
     markerRef.current.setLngLat(value);
     mapRef.current.flyTo({ center: value, zoom: 13, speed: 1.6 });
-    setDisplay(value);
   }, [value]);
 
-  return (
-    <div className="flex flex-col gap-3">
-      <div
-        ref={containerRef}
-        className="w-full h-64 rounded-md overflow-hidden border border-gray-200"
-      />
+  const selectPreset = (preset: Preset) => {
+    const next: [number, number] = [preset.lng, preset.lat];
+    markerRef.current?.setLngLat(next);
+    mapRef.current?.flyTo({ center: next, zoom: 13, speed: 1.6 });
+    setDisplay(next);
+    onChangeRef.current(next);
+  };
 
-      <div className="text-xs text-gray-600">
-        <span className="font-semibold">Selected:</span>{' '}
-        <span className="font-mono">{display[1].toFixed(4)}, {display[0].toFixed(4)}</span>
+  const activePreset = PRESETS.find(
+    preset => Math.abs(preset.lng - display[0]) < 0.00001 && Math.abs(preset.lat - display[1]) < 0.00001,
+  );
+
+  return (
+    <div className="flex min-w-0 flex-col gap-4">
+      <div className="relative min-w-0 overflow-hidden rounded-xl border border-slate-600/50 bg-slate-900 shadow-[0_18px_38px_rgba(0,0,0,0.22)]">
+        <div
+          ref={containerRef}
+          role="region"
+          aria-label="Interactive battle location map. Click to place the marker, or choose a preset below."
+          className="h-[320px] w-full sm:h-[400px] lg:h-[480px]"
+        />
+        <div className="pointer-events-none absolute left-3 top-3 z-10 rounded-lg border border-white/20 bg-slate-950/80 px-3 py-2 text-[11px] font-bold text-white shadow-lg backdrop-blur-md">
+          Click anywhere to deploy
+        </div>
+        <div
+          className="pointer-events-none absolute bottom-3 left-3 z-10 max-w-[calc(100%-1.5rem)] rounded-lg border border-white/15 bg-slate-950/85 px-3 py-2 shadow-lg backdrop-blur-md"
+          aria-live="polite"
+        >
+          <p className="truncate text-xs font-bold text-white">{activePreset?.name ?? 'Custom coordinates'}</p>
+          <p className="mt-0.5 font-mono text-[10px] tabular-nums text-slate-300">
+            {formatCoordinate(display[1], 'N', 'S')} · {formatCoordinate(display[0], 'E', 'W')}
+          </p>
+        </div>
       </div>
 
       <div>
-        <p className="text-xs text-gray-500 mb-1">Quick picks:</p>
-        <div className="grid grid-cols-2 gap-1.5">
-          {PRESETS.map(p => (
+        <div className="mb-2.5 flex items-center justify-between gap-3">
+          <p className="hud-label">Quick deployment</p>
+          <p className="text-[10px] text-slate-500">6 global zones</p>
+        </div>
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+          {PRESETS.map(preset => {
+            const active = activePreset?.name === preset.name;
+            const [city, landmark] = preset.name.split(' — ');
+            return (
             <button
-              key={p.name}
-              onClick={() => onChangeRef.current([p.lng, p.lat])}
-              className="text-xs text-left px-2 py-1 rounded border border-gray-200 bg-gray-50 hover:bg-gray-100 hover:border-blue-400 transition"
+              key={preset.name}
+              type="button"
+              aria-pressed={active}
+              onClick={() => selectPreset(preset)}
+              className={`focus-ring min-h-11 min-w-0 overflow-hidden rounded-lg border px-2.5 py-2 text-left text-[11px] font-semibold leading-4 transition ${
+                active
+                  ? 'border-cyan-400/60 bg-cyan-400/10 text-cyan-100'
+                  : 'border-slate-700/70 bg-slate-950/40 text-slate-300 hover:border-slate-500 hover:bg-slate-800/70'
+              }`}
             >
-              {p.name}
+              <span className="block truncate">{city}</span>
+              <span className="block truncate text-[9px] font-medium text-slate-500">{landmark}</span>
             </button>
-          ))}
+            );
+          })}
         </div>
       </div>
     </div>

@@ -73,11 +73,11 @@ const MapLibreBackdrop = forwardRef<MapLibreBackdropHandle, MapLibreBackdropProp
           bearing: 0,
           pitch: 45,
           interactive: false,
-          attributionControl: false,
+          attributionControl: { compact: true },
         });
 
         map.on('error', (e) => console.error('[MapLibreBackdrop]', e.error));
-        map.once('load', () => map!.resize());
+        map.once('load', () => map?.resize());
         mapRef.current = map;
       };
 
@@ -85,7 +85,10 @@ const MapLibreBackdrop = forwardRef<MapLibreBackdropHandle, MapLibreBackdropProp
       init();
 
       // Fall back: watch for first non-zero resize in case layout resolves later
-      const ro = new ResizeObserver(init);
+      const ro = new ResizeObserver(() => {
+        if (map) map.resize();
+        else init();
+      });
       ro.observe(el);
 
       return () => {
@@ -93,12 +96,12 @@ const MapLibreBackdrop = forwardRef<MapLibreBackdropHandle, MapLibreBackdropProp
         map?.remove();
         mapRef.current = null;
       };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, []);
+    }, [center, zoom]);
 
     return (
       <div
         ref={containerRef}
+        aria-hidden="true"
         style={{
           position: 'absolute',
           inset: 0,

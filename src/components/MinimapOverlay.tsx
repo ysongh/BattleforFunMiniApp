@@ -11,8 +11,8 @@ import type { Tile, TerrainType } from '../types/game';
 const TILE_DEG = 0.01;
 const HALF = TILE_DEG / 2;
 
-function gridToLngLat(x: number, y: number): [number, number] {
-  return [x * TILE_DEG, (9 - y) * TILE_DEG];
+function gridToLngLat(x: number, y: number, gridSize: number): [number, number] {
+  return [x * TILE_DEG, (gridSize - 1 - y) * TILE_DEG];
 }
 
 // ── Terrain palette (matches GameBoard3D) ─────────────────────────────────
@@ -28,13 +28,13 @@ const TERRAIN_FILL: Record<TerrainType, string> = {
 
 // ── GeoJSON builders ──────────────────────────────────────────────────────
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-function buildTileCollection(grid: Tile[][]): any {
-  const features = [];
+function buildTileCollection(grid: Tile[][]): GeoJSON.FeatureCollection<GeoJSON.Polygon, { color: string }> {
+  const features: GeoJSON.Feature<GeoJSON.Polygon, { color: string }>[] = [];
+  const gridSize = grid.length;
   for (let y = 0; y < grid.length; y++) {
     for (let x = 0; x < (grid[y]?.length ?? 0); x++) {
       const tile = grid[y][x];
-      const [cx, cy] = gridToLngLat(x, y);
+      const [cx, cy] = gridToLngLat(x, y, gridSize);
       features.push({
         type: 'Feature',
         geometry: {
@@ -54,14 +54,14 @@ function buildTileCollection(grid: Tile[][]): any {
   return { type: 'FeatureCollection', features };
 }
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-function buildUnitCollection(grid: Tile[][]): any {
-  const features = [];
+function buildUnitCollection(grid: Tile[][]): GeoJSON.FeatureCollection<GeoJSON.Point, { color: string }> {
+  const features: GeoJSON.Feature<GeoJSON.Point, { color: string }>[] = [];
+  const gridSize = grid.length;
   for (let y = 0; y < grid.length; y++) {
     for (let x = 0; x < (grid[y]?.length ?? 0); x++) {
       const unit = grid[y][x]?.unit;
       if (!unit) continue;
-      const [cx, cy] = gridToLngLat(x, y);
+      const [cx, cy] = gridToLngLat(x, y, gridSize);
       features.push({
         type: 'Feature',
         geometry: { type: 'Point', coordinates: [cx, cy] },
@@ -81,6 +81,17 @@ function pushData(map: maplibregl.Map, grid: Tile[][]) {
   (map.getSource('units') as maplibregl.GeoJSONSource).setData(buildUnitCollection(grid));
 }
 
+function fitGrid(map: maplibregl.Map, gridSize: number) {
+  const maxIndex = Math.max(gridSize - 1, 0);
+  map.fitBounds(
+    [
+      [-HALF, -HALF],
+      [maxIndex * TILE_DEG + HALF, maxIndex * TILE_DEG + HALF],
+    ],
+    { padding: 5, animate: false },
+  );
+}
+
 // ── Component ─────────────────────────────────────────────────────────────
 
 interface MinimapOverlayProps {
@@ -92,6 +103,7 @@ export default function MinimapOverlay({ grid }: MinimapOverlayProps) {
   const mapRef       = useRef<maplibregl.Map | null>(null);
   const loadedRef    = useRef(false);
   const latestGrid   = useRef(grid);
+  const fittedSize   = useRef(0);
 
   // Keep a ref to the latest grid so the 'load' callback always sees current data.
   useEffect(() => { latestGrid.current = grid; }, [grid]);
@@ -113,7 +125,7 @@ export default function MinimapOverlay({ grid }: MinimapOverlayProps) {
           paint: { 'background-color': '#0f172a' },
         }],
       } as maplibregl.StyleSpecification,
-      // Fit all 10×10 tiles with a small margin.
+      // Start with a 10×10 frame; fitGrid updates this as soon as the real grid arrives.
       bounds: [
         [-HALF,                 -HALF                ],
         [9 * TILE_DEG + HALF,   9 * TILE_DEG + HALF  ],
@@ -158,11 +170,17 @@ export default function MinimapOverlay({ grid }: MinimapOverlayProps) {
       // Hydrate immediately if grid is already available.
       if (latestGrid.current.length > 0) {
         pushData(map, latestGrid.current);
+        fitGrid(map, latestGrid.current.length);
+        fittedSize.current = latestGrid.current.length;
       }
     });
 
+    const ro = new ResizeObserver(() => map.resize());
+    ro.observe(containerRef.current);
+
     mapRef.current = map;
     return () => {
+      ro.disconnect();
       map.remove();
       mapRef.current = null;
       loadedRef.current = false;
@@ -173,15 +191,25 @@ export default function MinimapOverlay({ grid }: MinimapOverlayProps) {
   useEffect(() => {
     if (!mapRef.current || !loadedRef.current || grid.length === 0) return;
     pushData(mapRef.current, grid);
+    if (fittedSize.current !== grid.length) {
+      fitGrid(mapRef.current, grid.length);
+      fittedSize.current = grid.length;
+    }
   }, [grid]);
 
   return (
-    <div className="absolute bottom-3 right-3 z-10 rounded-lg overflow-hidden shadow-xl border-2 border-white/30">
+    <div
+      className="absolute bottom-3 right-3 z-10 overflow-hidden rounded-xl border border-white/20 bg-slate-950 shadow-[0_14px_36px_rgba(0,0,0,0.35)]"
+      aria-label="North-up tactical minimap"
+    >
       {/* MapLibre canvas */}
-      <div ref={containerRef} style={{ width: 144, height: 144 }} />
+      <div ref={containerRef} className="h-28 w-28 sm:h-36 sm:w-36" />
       {/* Label */}
-      <span className="absolute top-1 left-1 bg-black/60 text-white text-[9px] font-bold tracking-wide px-1.5 py-0.5 rounded select-none pointer-events-none">
-        MINIMAP
+      <span className="pointer-events-none absolute left-1.5 top-1.5 select-none rounded-md border border-white/10 bg-slate-950/75 px-1.5 py-1 text-[8px] font-black tracking-[0.12em] text-white backdrop-blur">
+        TACTICAL MAP
+      </span>
+      <span className="pointer-events-none absolute right-1.5 top-1.5 grid h-5 w-5 select-none place-items-center rounded-full border border-white/20 bg-slate-950/75 text-[8px] font-black text-cyan-200 backdrop-blur">
+        N
       </span>
     </div>
   );

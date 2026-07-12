@@ -37,7 +37,7 @@ BattleforFunMiniApp is a turn-based strategy game inspired by Advance Wars, buil
   - **Long-range (Artillery)**: tall parabolic arc (`arcHeight = 1.2 + dist * 0.35`), travels in the full 450ms. Impact flash and counter-attack timing scale with the actual travel time so hits stay in sync
 - **Sound Effects**: Synthesized audio via Tone.js for all combat events — attack, impact, destroy, counter-attack, move, select, capture, victory, defeat; mute toggle in the UI
 - **MapLibre Terrain Backdrop**: A real OpenStreetMap raster map renders behind the transparent R3F canvas. There are no terrain tile meshes — units and decorations (trees, buildings, mountain peaks) sit directly on the map surface. The map bearing and pitch sync in real-time with the 3D camera via an imperative `MapLibreBackdropHandle` ref. The R3F canvas uses `gl={{ alpha: true, premultipliedAlpha: false }}` + a `SceneClear` component (via `useThree`) to ensure true WebGL compositing transparency. `MapLibreBackdrop` uses a `ResizeObserver` to defer map initialization until the container has non-zero CSS dimensions.
-- **MapLibre Minimap**: A 144×144px MapLibre map overlaid in the bottom-right corner shows terrain tiles and live unit positions (red/blue dots). Uses a minimal offline style with no external tile server.
+- **MapLibre Minimap**: A responsive MapLibre map overlaid in the bottom-right corner shows terrain tiles and live unit positions (red/blue dots). It renders at 112×112px on mobile and 144×144px on larger screens, derives its orientation/bounds from the active grid size, and uses a minimal offline style with no external tile server.
 
 ### AI Features
 
@@ -249,19 +249,29 @@ This is intentional — without it, the cursor moving between child meshes (terr
 
 The hitbox passes the grid coordinate plus the native `clientX/clientY` to `Game.tsx` via `onTileClick(x, y, screenX, screenY)`. The screen coordinates are used to position the action/factory popup menus.
 
-## UI Layout (Desktop)
+## UI Layout
 
-On `lg+` screens the game uses a three-column layout that fills the full viewport:
+The lobby and game share a dark “tactical command center” visual system defined in `src/index.css`: a navy grid backdrop, translucent HUD panels, cyan interaction accents, rose Red-team accents, blue AI accents, and visible focus states.
 
-- **Left sidebar** (`lg:w-56 xl:w-64`): game status, funds, AP bars, Next Unit button, AI controls
-- **Center** (`flex-1`): 3D board — expands to fill all remaining horizontal and vertical space
-- **Right sidebar** (`lg:w-48 xl:w-56`): camera controls reference, How to Play, unit type legend
+The Lobby uses a two-column layout on `lg+` screens:
 
-On mobile the columns stack vertically and the page is scrollable. The canvas uses `height: 100%` with `minHeight: 420px` so it fills the center column on desktop.
+- **Battle zone** (larger left column): the interactive location map, readable selected-location overlay, and preset deployment points
+- **Mission setup** (right column): AI difficulty, grid size, accurate rules summary, deployment summary, and the primary Deploy action
+
+On mobile the Lobby stays in mission order: location first, configuration second, deployment last. Controls are at least 44px tall and the map remains the dominant surface.
+
+On `lg+` screens the game uses a three-column layout that fills `100dvh`:
+
+- **Left HUD** (`lg:w-64 xl:w-72`): live status, team funds/unit counts, accessible AP meters, Next Unit, and AI controls
+- **Center** (`flex-1`): 3D board with floating command feed, grid label, responsive minimap, loading state, and game-result overlay
+- **Right HUD** (`lg:w-56 xl:w-64`): selected-unit health/stats and a compact camera/gameplay field guide
+
+On mobile the battlefield is deliberately first (`order-1`) at `58dvh` with a 420px minimum, followed by the status/AI cards and then unit intel/field guide. Factory and action popovers become full-width bottom sheets on narrow screens.
 
 Key CSS entry points:
-- `html, body, #root { height: 100% }` in `src/index.css` — required for `h-screen` on the root game div
-- Root game div: `flex flex-col h-screen overflow-hidden`
+- `html, body, #root { height: 100% }` in `src/index.css`
+- `.tactical-grid`, `.hud-panel`, `.hud-label`, `.focus-ring`, and `.thin-scrollbar` in `src/index.css`
+- Root game div: `flex h-screen h-[100dvh] flex-col overflow-hidden`
 - Main area: `flex flex-col lg:flex-row flex-1 overflow-y-auto lg:overflow-hidden`
 
 ## Project Structure
@@ -445,4 +455,4 @@ const [isMuted, setIsMuted] = useState(false);
 ---
 
 Version: 1.16.0
-Last Updated: April 2026
+Last Updated: July 2026

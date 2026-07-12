@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { IconSwords, IconShield, IconTarget, IconCurrencyDollar, IconFlag, IconBolt } from '@tabler/icons-react';
+import { IconCurrencyDollar, IconFlag, IconBolt } from '@tabler/icons-react';
 
 type TerrainType = 'plain' | 'forest' | 'mountain' | 'city' | 'base';
 type UnitType = 'infantry' | 'tank' | 'artillery' | null;

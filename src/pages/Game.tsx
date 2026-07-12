@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { createPortal } from 'react-dom';
-import { useLocation } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import type { UnitType, Player, City, Unit, Tile } from '../types/game';
 import { computeAIAction } from '../lib/ai';
 import { calculateDamage, countPlayerUnits } from '../lib/combat';
@@ -25,6 +25,11 @@ import {
   IconRobot,
   IconBolt,
   IconBuildingFactory,
+  IconArrowLeft,
+  IconMapPin,
+  IconMouse,
+  IconVolume,
+  IconVolumeOff,
 } from '@tabler/icons-react';
 
 // UI helper (returns JSX, so stays in component file)
@@ -35,6 +40,35 @@ const getUnitIcon = (type: UnitType) => {
     case 'Artillery': return <IconTarget size={16} stroke={2.5} color="white" />;
     case 'Chopper': return <IconHelicopter size={16} stroke={2.5} color="white" />;
   }
+};
+
+const APMeter = ({ player, value }: { player: Player; value: number }) => {
+  const isRed = player === 'Red';
+  return (
+    <div>
+      <div className="mb-1.5 flex items-center justify-between gap-2">
+        <span className={`flex items-center gap-1.5 text-xs font-bold ${isRed ? 'text-rose-300' : 'text-blue-300'}`}>
+          <IconBolt size={13} aria-hidden="true" /> {player} AP
+        </span>
+        <span className="text-xs font-black tabular-nums text-white">{value}/{MAX_AP}</span>
+      </div>
+      <div
+        className="h-1.5 overflow-hidden rounded-full bg-slate-800"
+        role="progressbar"
+        aria-label={`${player} action points`}
+        aria-valuemin={0}
+        aria-valuemax={MAX_AP}
+        aria-valuenow={value}
+      >
+        <div
+          className={`h-full rounded-full transition-[width] duration-300 ${
+            isRed ? 'bg-gradient-to-r from-rose-600 to-rose-400' : 'bg-gradient-to-r from-blue-600 to-blue-400'
+          }`}
+          style={{ width: `${(value / MAX_AP) * 100}%` }}
+        />
+      </div>
+    </div>
+  );
 };
 
 
@@ -75,11 +109,18 @@ const Game = () => {
   const [factoryMenu, setFactoryMenu] = useState<{ x: number; y: number } | null>(null);
 
   // Screen position of the last tile click, used to position popup menus
-  const [menuAnchor, setMenuAnchor] = useState<{ left: number; top: number; openAbove: boolean } | null>(null);
+  const [menuAnchor, setMenuAnchor] = useState<{
+    left: number;
+    top: number;
+    openAbove: boolean;
+    isMobile: boolean;
+  } | null>(null);
 
   const computeMenuAnchor = (screenX: number, screenY: number) => {
+    const isMobile = window.innerWidth < 640;
     const openAbove = window.innerHeight - screenY < 220;
-    setMenuAnchor({ left: screenX, top: screenY, openAbove });
+    const safeLeft = Math.min(window.innerWidth - 124, Math.max(124, screenX));
+    setMenuAnchor({ left: safeLeft, top: screenY, openAbove, isMobile });
   };
 
   // AI state
@@ -109,7 +150,7 @@ const Game = () => {
     return () => clearInterval(interval);
   }, []);
 
-  // AP regeneration: +1 AP every 60 seconds
+  // AP regeneration: +1 AP at the configured interval
   useEffect(() => {
     const interval = setInterval(() => {
       if (gameOverRef.current) return;
@@ -134,8 +175,7 @@ const Game = () => {
       }
     })();
     return () => { cancelled = true; };
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [MAP_CENTER[0], MAP_CENTER[1], MAP_SIZE]);
 
   // AI action interval
   const tryAIAction = useCallback(() => {
@@ -213,7 +253,7 @@ const Game = () => {
       setGrid(action.newGrid);
       setGameStatus(`AI ${action.unit.type} moved`);
     }
-  }, []);
+  }, [isMuted]);
 
   useEffect(() => {
     if (!isAIEnabled) return;
@@ -227,7 +267,8 @@ const Game = () => {
       for (let dy = -r; dy <= r; dy++) {
         for (let dx = -r; dx <= r; dx++) {
           if (Math.abs(dx) + Math.abs(dy) !== r) continue; // ring only
-          const nx = prefX + dx, ny = prefY + dy;
+          const nx = prefX + dx;
+          const ny = prefY + dy;
           if (nx < 0 || nx >= GRID_SIZE || ny < 0 || ny >= GRID_SIZE) continue;
           const t = grid[ny][nx].terrain.type;
           if (t !== 'Mountain' && t !== 'Water' && !grid[ny][nx].unit) {
@@ -373,7 +414,7 @@ const Game = () => {
     if (!selectedUnit) {
       // Check if clicking an owned empty city → open factory
       const tile = grid[y]?.[x];
-      if (tile && tile.terrain.isCity && !tile.unit) {
+      if (tile?.terrain.isCity && !tile.unit) {
         const city = tile.terrain as City;
         if (city.owner === 'Red') {
           setFactoryMenu({ x, y });
@@ -455,7 +496,8 @@ const Game = () => {
     if (updatedUnit.attackRange > 0) {
       for (let dy = -updatedUnit.attackRange; dy <= updatedUnit.attackRange; dy++) {
         for (let dx = -updatedUnit.attackRange; dx <= updatedUnit.attackRange; dx++) {
-          const nx = x + dx, ny2 = y + dy;
+          const nx = x + dx;
+          const ny2 = y + dy;
           if (nx < 0 || nx >= GRID_SIZE || ny2 < 0 || ny2 >= GRID_SIZE) continue;
           if (Math.abs(dx) + Math.abs(dy) > updatedUnit.attackRange) continue;
           const target = updatedGrid[ny2]?.[nx]?.unit;
@@ -577,7 +619,12 @@ const Game = () => {
     }
 
     const updatedGrid = [...grid];
-    const defender = updatedGrid[enemyY][enemyX].unit!;
+    const defender = updatedGrid[enemyY]?.[enemyX]?.unit;
+    if (!defender) {
+      setActionMenu(null);
+      setGameStatus('Target is no longer available');
+      return;
+    }
     const terrain = updatedGrid[enemyY][enemyX].terrain;
     const damage = calculateDamage(unit, defender, terrain);
     const updatedDefender = { ...defender, health: defender.health - damage };
@@ -646,7 +693,11 @@ const Game = () => {
     }
 
     const updatedGrid = [...grid];
-    const defender = grid[y][x].unit!;
+    const defender = grid[y]?.[x]?.unit;
+    if (!defender) {
+      setGameStatus('Target is no longer available');
+      return;
+    }
     const terrain = grid[y][x].terrain;
     const damage = calculateDamage(attacker, defender, terrain);
     const updatedDefender = { ...defender, health: defender.health - damage };
@@ -721,8 +772,8 @@ const Game = () => {
 
   const cycleToNextUnit = () => {
     const units = findRedUnits().filter(([x, y]) => {
-      const unit = grid[y][x].unit!;
-      return !isUnitOnCooldown(unit.id);
+      const unit = grid[y]?.[x]?.unit;
+      return unit ? !isUnitOnCooldown(unit.id) : false;
     });
     if (units.length === 0) return;
 
@@ -739,89 +790,142 @@ const Game = () => {
 
   // --- Render ---
 
+  const redUnitCount = countPlayerUnits(grid, 'Red');
+  const blueUnitCount = countPlayerUnits(grid, 'Blue');
+  const liveSelectedUnit = selectedUnit
+    ? grid.flat().find(tile => tile.unit?.id === selectedUnit.id)?.unit ?? null
+    : null;
+  const selectedCooldown = liveSelectedUnit ? getCooldownRemaining(liveSelectedUnit.id) : 0;
+  const winner: Player | null = gameStatus === 'Red wins!' ? 'Red' : gameStatus === 'Blue wins!' ? 'Blue' : null;
+
   return (
-    <div className="flex flex-col bg-gray-100 h-screen overflow-hidden">
+    <div className="tactical-grid flex h-screen h-[100dvh] flex-col overflow-hidden text-slate-100">
       {/* Header */}
-      <header className="flex items-center justify-between px-4 py-2 bg-white shadow z-10 shrink-0">
-        <h1 className="text-xl font-bold">Battle for Fun</h1>
+      <header className="z-50 flex shrink-0 items-center justify-between border-b border-slate-800/80 bg-[#070b12]/90 px-3 py-2.5 shadow-xl backdrop-blur-xl sm:px-4">
+        <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
+          <Link
+            to="/"
+            className="focus-ring flex min-h-9 items-center gap-1.5 rounded-lg border border-slate-700/70 bg-slate-900/80 px-2.5 text-xs font-bold text-slate-300 transition hover:border-slate-600 hover:text-white"
+            aria-label="Return to mission setup"
+          >
+            <IconArrowLeft size={15} aria-hidden="true" />
+            <span className="hidden sm:inline">Lobby</span>
+          </Link>
+
+          <div className="h-7 w-px bg-slate-800" />
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <h1 className="truncate text-sm font-black tracking-tight text-white sm:text-base">Battle for Fun</h1>
+              <span className="hidden rounded border border-rose-400/25 bg-rose-400/10 px-1.5 py-0.5 text-[8px] font-black uppercase tracking-[0.14em] text-rose-300 sm:inline">
+                Live
+              </span>
+            </div>
+            <p className="mt-0.5 hidden items-center gap-1 text-[10px] text-slate-500 md:flex">
+              <IconMapPin size={11} aria-hidden="true" />
+              {MAP_CENTER[1].toFixed(3)}, {MAP_CENTER[0].toFixed(3)} · {MAP_SIZE}×{MAP_SIZE} sector
+            </p>
+          </div>
+        </div>
+
         <button
+          type="button"
           onClick={() => setIsMuted(m => !m)}
-          className="text-lg px-2 py-0.5 rounded bg-gray-100 hover:bg-gray-200 border"
+          className="focus-ring flex min-h-9 items-center gap-2 rounded-lg border border-slate-700/70 bg-slate-900/80 px-2.5 text-xs font-bold text-slate-300 transition hover:border-slate-600 hover:text-white"
           title={isMuted ? 'Unmute' : 'Mute'}
+          aria-label={isMuted ? 'Unmute game audio' : 'Mute game audio'}
         >
-          {isMuted ? '🔇' : '🔊'}
+          {isMuted ? <IconVolumeOff size={16} aria-hidden="true" /> : <IconVolume size={16} aria-hidden="true" />}
+          <span className="hidden sm:inline">{isMuted ? 'Muted' : 'Sound on'}</span>
         </button>
       </header>
 
       {/* Main layout: sidebar + board + sidebar on desktop */}
-      <div className="flex flex-col lg:flex-row flex-1 gap-2 p-2 min-h-0 overflow-y-auto lg:overflow-hidden">
+      <div className="thin-scrollbar flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto p-2 sm:gap-3 sm:p-3 lg:flex-row lg:overflow-hidden">
 
         {/* Left sidebar — status, AP, controls */}
-        <aside className="flex flex-col gap-2 lg:w-56 xl:w-64 shrink-0 lg:overflow-y-auto">
+        <aside className="order-2 grid shrink-0 gap-2.5 sm:grid-cols-2 lg:order-1 lg:flex lg:w-64 lg:flex-col lg:overflow-y-auto xl:w-72">
           {/* Status & resources */}
-          <div className="bg-white p-3 rounded shadow">
-            <p className="text-sm font-medium mb-2 text-gray-700">{gameStatus}</p>
-            <div className="flex gap-4 mb-3">
-              <p className="text-red-600 font-bold text-sm">Red: ${resources.Red}</p>
-              <p className="text-blue-600 font-bold text-sm">Blue: ${resources.Blue}</p>
+          <section className="hud-panel rounded-xl p-3.5" aria-labelledby="battle-status-heading">
+            <div className="mb-3 flex items-center justify-between gap-3">
+              <p id="battle-status-heading" className="hud-label">Battle status</p>
+              <span className="flex items-center gap-1.5 text-[9px] font-black uppercase tracking-wider text-emerald-300">
+                <span className="radar-pulse h-1.5 w-1.5 rounded-full bg-emerald-400" /> Live
+              </span>
+            </div>
+            <p className="min-h-10 text-sm font-semibold leading-5 text-slate-100" aria-live="polite">
+              {gameStatus}
+            </p>
+
+            <div className="mt-3 grid grid-cols-2 gap-2">
+              <div className="rounded-lg border border-rose-400/20 bg-rose-400/[0.07] p-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[10px] font-black uppercase tracking-wider text-rose-300">Red · You</span>
+                  <span className="text-[10px] font-bold text-slate-500">{redUnitCount} units</span>
+                </div>
+                <p className="mt-1 text-lg font-black tabular-nums text-white">${resources.Red.toLocaleString()}</p>
+              </div>
+              <div className="rounded-lg border border-blue-400/20 bg-blue-400/[0.07] p-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[10px] font-black uppercase tracking-wider text-blue-300">Blue · AI</span>
+                  <span className="text-[10px] font-bold text-slate-500">{blueUnitCount} units</span>
+                </div>
+                <p className="mt-1 text-lg font-black tabular-nums text-white">${resources.Blue.toLocaleString()}</p>
+              </div>
             </div>
 
-            {/* AP Display */}
-            <div className="space-y-1 mb-3">
-              <div className="flex items-center gap-2">
-                <IconBolt size={14} className="text-red-600 shrink-0" />
-                <span className="text-xs font-semibold text-red-600 w-8">Red:</span>
-                <div className="flex gap-0.5">
-                  {Array.from({ length: MAX_AP }).map((_, i) => (
-                    <div
-                      key={i}
-                      className={`w-3 h-3 rounded-sm ${i < actionPoints.Red ? 'bg-red-500' : 'bg-gray-200'}`}
-                    />
-                  ))}
-                </div>
-                <span className="text-xs font-bold text-red-600">{actionPoints.Red}</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <IconBolt size={14} className="text-blue-600 shrink-0" />
-                <span className="text-xs font-semibold text-blue-600 w-8">Blue:</span>
-                <div className="flex gap-0.5">
-                  {Array.from({ length: MAX_AP }).map((_, i) => (
-                    <div
-                      key={i}
-                      className={`w-3 h-3 rounded-sm ${i < actionPoints.Blue ? 'bg-blue-500' : 'bg-gray-200'}`}
-                    />
-                  ))}
-                </div>
-                <span className="text-xs font-bold text-blue-600">{actionPoints.Blue}</span>
-              </div>
+            <div className="mt-4 space-y-3">
+              <APMeter player="Red" value={actionPoints.Red} />
+              <APMeter player="Blue" value={actionPoints.Blue} />
             </div>
 
             <button
-              className="w-full bg-green-500 hover:bg-green-600 text-white px-3 py-1.5 rounded text-sm flex items-center justify-center gap-1"
+              type="button"
+              className="focus-ring mt-4 flex min-h-10 w-full items-center justify-center gap-2 rounded-lg bg-cyan-400 px-3 text-xs font-black text-cyan-950 transition hover:bg-cyan-300 disabled:cursor-not-allowed disabled:opacity-40"
               onClick={cycleToNextUnit}
+              disabled={actionPoints.Red <= 0 || redUnitCount === 0}
             >
-              <IconPlayerTrackNext size={14} /> Next Unit
+              <IconPlayerTrackNext size={15} aria-hidden="true" /> Cycle to next unit
             </button>
-          </div>
+          </section>
 
           {/* AI Controls */}
-          <div className="bg-white p-3 rounded shadow">
-            <div className="flex items-center gap-2 mb-2">
-              <IconRobot size={14} className="text-gray-600" />
-              <span className="text-xs font-semibold">AI (Blue):</span>
+          <section className="hud-panel rounded-xl p-3.5" aria-labelledby="ai-control-heading">
+            <div className="mb-3 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <span className="grid h-8 w-8 place-items-center rounded-lg border border-blue-400/20 bg-blue-400/10 text-blue-300">
+                  <IconRobot size={17} aria-hidden="true" />
+                </span>
+                <div>
+                  <p id="ai-control-heading" className="text-xs font-black text-white">AI commander</p>
+                  <p className="mt-0.5 text-[10px] text-slate-500">Blue forces automation</p>
+                </div>
+              </div>
               <button
-                className={`px-2 py-0.5 text-xs rounded ${isAIEnabled ? 'bg-blue-600 text-white' : 'bg-gray-200 text-gray-700'}`}
+                type="button"
+                className={`focus-ring min-h-8 rounded-lg border px-2.5 text-[10px] font-black uppercase tracking-wider transition ${
+                  isAIEnabled
+                    ? 'border-blue-400/40 bg-blue-400/15 text-blue-200'
+                    : 'border-slate-700 bg-slate-900 text-slate-500'
+                }`}
                 onClick={() => setIsAIEnabled(v => !v)}
+                aria-pressed={isAIEnabled}
               >
                 {isAIEnabled ? 'ON' : 'OFF'}
               </button>
             </div>
             {isAIEnabled && (
-              <div className="flex gap-1">
+              <div className="grid grid-cols-3 gap-1.5" role="radiogroup" aria-label="AI difficulty">
                 {(['easy', 'medium', 'hard'] as const).map(level => (
                   <button
                     key={level}
-                    className={`px-2 py-0.5 text-xs rounded capitalize ${aiDifficulty === level ? 'bg-purple-600 text-white' : 'bg-gray-200'}`}
+                    type="button"
+                    role="radio"
+                    aria-checked={aiDifficulty === level}
+                    className={`focus-ring min-h-9 rounded-lg border px-2 text-[10px] font-bold capitalize transition ${
+                      aiDifficulty === level
+                        ? 'border-blue-400/50 bg-blue-400/15 text-blue-200'
+                        : 'border-slate-700/70 bg-slate-950/40 text-slate-400 hover:border-slate-600'
+                    }`}
                     onClick={() => setAiDifficulty(level)}
                   >
                     {level}
@@ -829,19 +933,32 @@ const Game = () => {
                 ))}
               </div>
             )}
-          </div>
+            <p className="mt-3 border-t border-slate-700/60 pt-3 text-[10px] leading-4 text-slate-500">
+              Blue evaluates the board every {AI_ACTION_INTERVAL / 1000} seconds while active.
+            </p>
+          </section>
         </aside>
 
         {/* Center — 3D board (fills remaining space) */}
-        <div className="relative flex-1 min-w-0 min-h-[420px] lg:min-h-0 lg:h-full rounded-lg overflow-hidden shadow-lg">
+        <section
+          className="relative order-1 h-[58dvh] min-h-[420px] shrink-0 overflow-hidden rounded-xl border border-slate-600/45 bg-slate-900 shadow-[0_24px_60px_rgba(0,0,0,0.38)] lg:order-2 lg:h-full lg:min-h-0 lg:min-w-0 lg:flex-1 lg:shrink"
+          aria-label="Interactive 3D battlefield"
+        >
           {/* Real-world map backdrop */}
           <MapLibreBackdrop ref={mapBackdropRef} center={MAP_CENTER} zoom={BASE_MAP_ZOOM - Math.log2(MAP_SIZE / 10)} />
 
           {/* Loading overlay while terrain data is fetched */}
           {terrainLoading && (
-            <div className="absolute inset-0 z-20 flex flex-col items-center justify-center bg-black/70 text-white gap-3">
-              <div className="w-8 h-8 border-4 border-white/30 border-t-white rounded-full animate-spin" />
-              <p className="text-sm font-semibold tracking-wide">Loading NYC terrain…</p>
+            <div
+              className="absolute inset-0 z-30 flex flex-col items-center justify-center gap-3 bg-slate-950/85 text-white backdrop-blur-sm"
+              role="status"
+              aria-live="polite"
+            >
+              <div className="h-9 w-9 animate-spin rounded-full border-2 border-cyan-300/20 border-t-cyan-300" />
+              <div className="text-center">
+                <p className="text-sm font-bold tracking-wide">Loading battlefield terrain…</p>
+                <p className="mt-1 text-[10px] uppercase tracking-[0.16em] text-slate-500">Scanning real-world data</p>
+              </div>
             </div>
           )}
 
@@ -856,36 +973,156 @@ const Game = () => {
             attackEvent={attackEvent}
             mapBackdropRef={mapBackdropRef}
           />
+
+          <div className="pointer-events-none absolute left-3 top-3 z-20 max-w-[calc(100%-7rem)] rounded-lg border border-white/15 bg-slate-950/78 px-3 py-2 shadow-xl backdrop-blur-md sm:max-w-sm">
+            <p className="text-[8px] font-black uppercase tracking-[0.16em] text-cyan-300">Command feed</p>
+            <p className="mt-0.5 truncate text-xs font-bold text-white">{gameStatus}</p>
+          </div>
+
+          <div className="pointer-events-none absolute right-3 top-3 z-20 hidden items-center gap-2 rounded-lg border border-white/15 bg-slate-950/78 px-3 py-2 text-[10px] font-bold text-slate-200 shadow-xl backdrop-blur-md sm:flex">
+            <IconMapPin size={13} className="text-cyan-300" aria-hidden="true" />
+            {MAP_SIZE}×{MAP_SIZE} GRID
+          </div>
+
           <MinimapOverlay grid={grid} />
-        </div>
+
+          {winner && (
+            <div className="absolute inset-0 z-40 grid place-items-center bg-slate-950/78 p-5 backdrop-blur-sm" role="dialog" aria-modal="true" aria-labelledby="mission-result-heading">
+              <div className={`hud-panel w-full max-w-sm rounded-2xl border-t-2 p-6 text-center ${winner === 'Red' ? 'border-t-emerald-400' : 'border-t-rose-400'}`}>
+                <div className={`mx-auto grid h-14 w-14 place-items-center rounded-2xl ${winner === 'Red' ? 'bg-emerald-400/15 text-emerald-300' : 'bg-rose-400/15 text-rose-300'}`}>
+                  <IconShield size={28} stroke={2} aria-hidden="true" />
+                </div>
+                <p className="hud-label mt-5">Mission complete</p>
+                <h2 id="mission-result-heading" className="mt-2 text-2xl font-black text-white">
+                  {winner === 'Red' ? 'Victory secured' : 'Mission failed'}
+                </h2>
+                <p className="mt-2 text-sm leading-6 text-slate-400">
+                  {winner === 'Red' ? 'Blue forces have been eliminated from the sector.' : 'Red forces have been eliminated from the sector.'}
+                </p>
+                <Link
+                  to="/"
+                  className="focus-ring mt-5 flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-cyan-400 px-4 text-sm font-black text-cyan-950 transition hover:bg-cyan-300"
+                >
+                  <IconArrowLeft size={16} aria-hidden="true" /> Return to command
+                </Link>
+              </div>
+            </div>
+          )}
+        </section>
 
         {/* Right sidebar — camera hints + how to play */}
-        <aside className="flex flex-col gap-2 lg:w-48 xl:w-56 shrink-0 lg:overflow-y-auto">
-          {/* Camera hint */}
-          <div className="bg-white p-3 rounded shadow text-xs text-gray-500">
-            <p className="font-semibold text-gray-700 mb-1">Camera</p>
-            <p>Drag — rotate</p>
-            <p>Scroll — zoom</p>
-            <p>Right-drag — pan</p>
-          </div>
-
-          {/* How to Play */}
-          <div className="bg-white p-3 rounded shadow">
-            <h3 className="font-semibold text-sm mb-1">How to Play</h3>
-            <ul className="list-disc pl-4 text-xs space-y-0.5 mb-2">
-              <li>Click a Red unit to select it</li>
-              <li><span className="text-blue-500 font-semibold">Blue</span> = move, <span className="text-red-500 font-semibold">Red</span> = attack (1 AP each)</li>
-              <li>Units go on <span className="text-orange-500 font-semibold">60s cooldown</span> after acting</li>
-              <li>AP: +1 every 60s (max 10)</li>
-            </ul>
-            <h3 className="font-semibold text-sm mb-1">Unit Types</h3>
-            <div className="text-xs space-y-0.5">
-              <p className="flex items-center gap-1"><IconSword size={12} /> Infantry — Basic</p>
-              <p className="flex items-center gap-1"><IconShield size={12} /> Tank — Strong</p>
-              <p className="flex items-center gap-1"><IconTarget size={12} /> Artillery — Long range</p>
-              <p className="flex items-center gap-1"><IconHelicopter size={12} /> Chopper — Flies over terrain</p>
+        <aside className="order-3 grid shrink-0 gap-2.5 sm:grid-cols-2 lg:flex lg:w-56 lg:flex-col lg:overflow-y-auto xl:w-64">
+          <section className="hud-panel rounded-xl p-3.5" aria-labelledby="unit-intel-heading">
+            <div className="mb-3 flex items-center justify-between gap-3">
+              <p id="unit-intel-heading" className="hud-label">Unit intel</p>
+              {liveSelectedUnit && <span className="text-[9px] font-black uppercase tracking-wider text-cyan-300">Selected</span>}
             </div>
-          </div>
+
+            {liveSelectedUnit ? (
+              <div>
+                <div className="flex items-center gap-3">
+                  <span className="grid h-10 w-10 place-items-center rounded-xl border border-rose-400/25 bg-rose-400/10">
+                    {getUnitIcon(liveSelectedUnit.type)}
+                  </span>
+                  <div className="min-w-0">
+                    <p className="font-black text-white">{liveSelectedUnit.type}</p>
+                    <p className="mt-0.5 text-[10px] text-slate-500">
+                      Grid {liveSelectedUnit.position[0] + 1}, {liveSelectedUnit.position[1] + 1}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="mt-4">
+                  <div className="mb-1.5 flex items-center justify-between text-[10px] font-bold">
+                    <span className="text-slate-500">Integrity</span>
+                    <span className="tabular-nums text-white">{liveSelectedUnit.health} HP</span>
+                  </div>
+                  <div className="h-1.5 overflow-hidden rounded-full bg-slate-800">
+                    <div
+                      className={`h-full rounded-full ${liveSelectedUnit.health > 55 ? 'bg-emerald-400' : liveSelectedUnit.health > 25 ? 'bg-amber-400' : 'bg-rose-400'}`}
+                      style={{ width: `${liveSelectedUnit.health}%` }}
+                    />
+                  </div>
+                </div>
+
+                <div className="mt-4 grid grid-cols-2 gap-2">
+                  {[
+                    ['ATK', liveSelectedUnit.attack],
+                    ['DEF', liveSelectedUnit.defense],
+                    ['MOVE', liveSelectedUnit.moveRange],
+                    ['RANGE', liveSelectedUnit.attackRange],
+                  ].map(([label, value]) => (
+                    <div key={label} className="rounded-lg border border-slate-700/60 bg-slate-950/35 px-2.5 py-2">
+                      <p className="text-[9px] font-black tracking-wider text-slate-600">{label}</p>
+                      <p className="mt-0.5 text-sm font-black tabular-nums text-slate-100">{value}</p>
+                    </div>
+                  ))}
+                </div>
+
+                {selectedCooldown > 0 && (
+                  <p className="mt-3 rounded-lg border border-amber-400/20 bg-amber-400/[0.07] px-2.5 py-2 text-[10px] font-bold text-amber-200">
+                    Recharging · {selectedCooldown}s
+                  </p>
+                )}
+              </div>
+            ) : (
+              <div className="rounded-xl border border-dashed border-slate-700 bg-slate-950/25 px-3 py-5 text-center">
+                <IconTarget size={22} className="mx-auto text-slate-600" aria-hidden="true" />
+                <p className="mt-2 text-xs font-bold text-slate-300">No unit selected</p>
+                <p className="mt-1 text-[10px] leading-4 text-slate-500">Choose a Red unit to inspect its combat profile.</p>
+              </div>
+            )}
+          </section>
+
+          <section className="hud-panel rounded-xl p-3.5" aria-labelledby="field-guide-heading">
+            <div className="mb-3 flex items-center gap-2">
+              <IconMouse size={15} className="text-cyan-300" aria-hidden="true" />
+              <p id="field-guide-heading" className="hud-label">Field guide</p>
+            </div>
+
+            <div className="grid grid-cols-3 gap-1.5 text-center">
+              {[
+                ['Drag', 'Rotate'],
+                ['Scroll', 'Zoom'],
+                ['Right-drag', 'Pan'],
+              ].map(([control, action]) => (
+                <div key={action} className="rounded-lg border border-slate-700/60 bg-slate-950/35 px-1.5 py-2">
+                  <p className="text-[9px] font-bold text-slate-300">{control}</p>
+                  <p className="mt-0.5 text-[8px] text-slate-600">{action}</p>
+                </div>
+              ))}
+            </div>
+
+            <ol className="mt-4 space-y-2.5">
+              {[
+                'Select a Red unit on the battlefield.',
+                'Move on blue tiles or attack on red tiles.',
+                'Capture cities and produce reinforcements.',
+              ].map((instruction, index) => (
+                <li key={instruction} className="flex gap-2.5 text-[10px] leading-4 text-slate-400">
+                  <span className="grid h-5 w-5 shrink-0 place-items-center rounded-md bg-slate-800 text-[9px] font-black text-cyan-300">{index + 1}</span>
+                  {instruction}
+                </li>
+              ))}
+            </ol>
+
+            <p className="mt-4 border-t border-slate-700/60 pt-3 text-[10px] leading-4 text-slate-500">
+              Actions cost 1 AP. Units recharge in {COOLDOWN_DURATION / 1000}s; both teams recover 1 AP every {AP_REGEN_INTERVAL / 1000}s.
+            </p>
+
+            <div className="mt-4 grid grid-cols-2 gap-1.5">
+              {([
+                ['Infantry', IconSword],
+                ['Tank', IconShield],
+                ['Artillery', IconTarget],
+                ['Chopper', IconHelicopter],
+              ] as const).map(([label, UnitIcon]) => (
+                <div key={label} className="flex items-center gap-1.5 rounded-lg bg-slate-950/35 px-2 py-1.5 text-[9px] font-bold text-slate-400">
+                  <UnitIcon size={12} className="text-slate-300" aria-hidden="true" /> {label}
+                </div>
+              ))}
+            </div>
+          </section>
         </aside>
       </div>
 
@@ -893,32 +1130,40 @@ const Game = () => {
       {factoryMenu && menuAnchor && createPortal(
         <div
           className="fixed z-[9999]"
-          style={{
-            left: menuAnchor.left,
-            top: menuAnchor.top,
-            transform: menuAnchor.openAbove ? 'translate(-50%, -100%)' : 'translate(-50%, 8px)',
-          }}
-          onClick={(e) => e.stopPropagation()}
-          onMouseDown={(e) => e.stopPropagation()}
+          style={menuAnchor.isMobile
+            ? { left: 12, right: 12, bottom: 12 }
+            : {
+                left: menuAnchor.left,
+                top: menuAnchor.top,
+                transform: menuAnchor.openAbove ? 'translate(-50%, -100%)' : 'translate(-50%, 8px)',
+              }}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="factory-menu-heading"
         >
-          <div className="bg-white rounded shadow-lg border border-gray-300 p-2 w-48 space-y-1">
-            <p className="text-xs font-semibold flex items-center gap-1">
-              <IconBuildingFactory size={12} /> Factory — Buy Unit
-            </p>
+          <div className="hud-panel w-full space-y-2 rounded-2xl p-3 shadow-2xl sm:w-60">
+            <div className="mx-auto mb-1 h-1 w-9 rounded-full bg-slate-700 sm:hidden" />
+            <div className="flex items-center justify-between gap-3 pb-1">
+              <p id="factory-menu-heading" className="flex items-center gap-2 text-xs font-black text-white">
+                <IconBuildingFactory size={15} className="text-emerald-300" aria-hidden="true" /> Factory orders
+              </p>
+              <span className="text-[10px] font-bold tabular-nums text-emerald-300">${resources.Red.toLocaleString()}</span>
+            </div>
             {(['Infantry', 'Tank', 'Artillery', 'Chopper'] as UnitType[]).map(unitType => (
               <button
                 key={unitType}
-                className="w-full bg-green-500 hover:bg-green-600 text-white px-2 py-1 rounded text-xs font-semibold disabled:opacity-50 flex items-center justify-between"
+                type="button"
+                className="focus-ring flex min-h-11 w-full items-center justify-between rounded-xl border border-slate-700/70 bg-slate-950/50 px-3 text-xs font-bold text-slate-100 transition hover:border-emerald-400/40 hover:bg-emerald-400/10 disabled:cursor-not-allowed disabled:opacity-35"
                 onClick={() => handleBuyUnit(unitType)}
                 disabled={resources.Red < UNIT_COSTS[unitType] || actionPoints.Red <= 0}
               >
                 <span className="flex items-center gap-1">{getUnitIcon(unitType)} {unitType}</span>
-                <span>${UNIT_COSTS[unitType]}</span>
+                <span className="tabular-nums text-emerald-300">${UNIT_COSTS[unitType]}</span>
               </button>
             ))}
-            <p className="text-xs text-gray-500 text-center">Funds: ${resources.Red}</p>
             <button
-              className="w-full bg-gray-200 hover:bg-gray-300 text-gray-800 px-2 py-1 rounded text-xs font-semibold"
+              type="button"
+              className="focus-ring min-h-10 w-full rounded-xl text-xs font-bold text-slate-400 transition hover:bg-slate-800 hover:text-white"
               onClick={() => setFactoryMenu(null)}
             >
               Cancel
@@ -932,22 +1177,31 @@ const Game = () => {
       {actionMenu && menuAnchor && createPortal(
         <div
           className="fixed z-[9999]"
-          style={{
-            left: menuAnchor.left,
-            top: menuAnchor.top,
-            transform: menuAnchor.openAbove ? 'translate(-50%, -100%)' : 'translate(-50%, 8px)',
-          }}
-          onClick={(e) => e.stopPropagation()}
-          onMouseDown={(e) => e.stopPropagation()}
+          style={menuAnchor.isMobile
+            ? { left: 12, right: 12, bottom: 12 }
+            : {
+                left: menuAnchor.left,
+                top: menuAnchor.top,
+                transform: menuAnchor.openAbove ? 'translate(-50%, -100%)' : 'translate(-50%, 8px)',
+              }}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="action-menu-heading"
         >
-          <div className="bg-white rounded shadow-lg border border-gray-300 p-2 w-44 space-y-1">
+          <div className="hud-panel w-full space-y-2 rounded-2xl p-3 shadow-2xl sm:w-56">
+            <div className="mx-auto mb-1 h-1 w-9 rounded-full bg-slate-700 sm:hidden" />
+            <div className="flex items-center justify-between gap-3 pb-1">
+              <p id="action-menu-heading" className="text-xs font-black text-white">{actionMenu.unit.type} orders</p>
+              <span className="text-[10px] font-bold text-cyan-300">{actionMenu.justMoved ? 'Positioned' : 'Ready'}</span>
+            </div>
             {actionMenu.canCapture && (
               <>
-                <p className="text-xs text-gray-600 whitespace-nowrap">
+                <p className="whitespace-nowrap rounded-lg bg-amber-400/[0.07] px-2.5 py-2 text-[10px] font-semibold text-amber-100">
                   Capture: {(grid[actionMenu.y]?.[actionMenu.x]?.terrain as City)?.captureProgress ?? 0}/20 (+{Math.floor(actionMenu.unit.health / 10)})
                 </p>
                 <button
-                  className="w-full bg-yellow-500 hover:bg-yellow-600 text-white px-2 py-1 rounded text-xs font-semibold disabled:opacity-50"
+                  type="button"
+                  className="focus-ring min-h-11 w-full rounded-xl bg-amber-400 px-3 text-xs font-black text-amber-950 transition hover:bg-amber-300 disabled:cursor-not-allowed disabled:opacity-40"
                   onClick={handleCapture}
                   disabled={actionPoints.Red <= 0}
                 >
@@ -958,16 +1212,18 @@ const Game = () => {
             {actionMenu.enemies.map((enemy) => (
               <button
                 key={enemy.unit.id}
-                className="w-full bg-red-500 hover:bg-red-600 text-white px-2 py-1 rounded text-xs font-semibold disabled:opacity-50 flex items-center justify-between"
+                type="button"
+                className="focus-ring flex min-h-11 w-full items-center justify-between rounded-xl bg-rose-500 px-3 text-xs font-black text-white transition hover:bg-rose-400 disabled:cursor-not-allowed disabled:opacity-40"
                 onClick={() => handleAttackFromMenu(enemy.x, enemy.y)}
                 disabled={actionPoints.Red <= 0 && !actionMenu.justMoved}
               >
                 <span>Attack {enemy.unit.type}</span>
-                <span className="text-red-200">{enemy.unit.health}hp</span>
+                <span className="tabular-nums text-rose-100">{enemy.unit.health} HP</span>
               </button>
             ))}
             <button
-              className="w-full bg-gray-200 hover:bg-gray-300 text-gray-800 px-2 py-1 rounded text-xs font-semibold"
+              type="button"
+              className="focus-ring min-h-10 w-full rounded-xl text-xs font-bold text-slate-400 transition hover:bg-slate-800 hover:text-white"
               onClick={handleWait}
             >
               {actionMenu.justMoved ? 'Wait' : 'Cancel'}

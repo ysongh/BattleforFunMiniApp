@@ -1,11 +1,13 @@
 import { useFrame, type ThreeEvent } from '@react-three/fiber';
-import { useRef } from 'react';
+import { useLayoutEffect, useRef } from 'react';
 import type * as THREE from 'three';
+import { sampleMove, type UnitMove } from '../lib/movement';
 import type { Unit } from '../types/game';
-import { bases, rotorGeometry, unitGeometry } from './unitModels';
+import { bases, hubGeometry, hubPositions, movingParts, rotorGeometry, unitGeometry } from './unitModels';
 
-// Keep live pieces and their exit animation at the same height.
 export const FIGURE_Y = 0.125;
+const SCALE = 0.86;
+const restAngle = { Infantry: 0.46, Tank: -0.54, Artillery: -0.29, Chopper: -0.4 };
 
 function Rotor() {
   const rotor = useRef<THREE.Mesh>(null);
@@ -25,25 +27,89 @@ interface UnitEvents {
   onPointerOut: (e: ThreeEvent<PointerEvent>) => void;
 }
 
+function Paint({ cooling }: { cooling?: boolean }) {
+  const brightness = cooling ? 1.05 : 2.2;
+  return (
+    <meshPhongMaterial vertexColors color={[brightness, brightness, brightness]} specular="#535867" shininess={26} />
+  );
+}
+
 interface UnitModelProps {
   unit: Unit;
   cooling?: boolean;
   events?: UnitEvents;
+  move?: UnitMove;
 }
 
-export function UnitModel({ unit, cooling, events }: UnitModelProps) {
-  const brightness = cooling ? 1.05 : 2.2;
+export function UnitModel({ unit, cooling, events, move }: UnitModelProps) {
+  const { type, player } = unit;
+  const mirror = player === 'Red' ? 1 : -1;
+  const figure = useRef<THREE.Group>(null);
+  const joints = useRef<THREE.Group>(null);
+  const parts = movingParts[player];
+
+  useLayoutEffect(() => {
+    if (!move && figure.current) {
+      figure.current.position.y = 0;
+      figure.current.rotation.set(0, 0, 0);
+    }
+  }, [move]);
+
+  useFrame(() => {
+    const body = figure.current;
+    if (!move || !body) return;
+    const { distance, heading, turn, weight } = sampleMove(move, performance.now());
+    // Infantry face +Z in model space. Vehicles face +X before team mirroring.
+    const rest = mirror * (restAngle[type] + (type === 'Infantry' ? 0 : Math.PI / 2));
+    const yaw = Math.atan2(Math.sin(heading - rest), Math.cos(heading - rest)) * weight;
+    body.rotation.set(0, yaw, 0, 'YXZ');
+
+    if (type === 'Chopper') {
+      body.position.y = weight * (0.36 + Math.sin(distance * Math.PI) * 0.04);
+      body.rotation.x = weight * 0.14;
+      body.rotation.z = -turn * 5;
+    } else if (type === 'Infantry') {
+      const stride = Math.sin(distance * Math.PI * 3) * weight;
+      body.position.y = Math.abs(stride) * 0.04;
+      body.rotation.z = stride * 0.07;
+      body.rotation.x = weight * 0.09;
+      joints.current?.children.forEach((leg, i) => {
+        const swing = i === 0 ? stride : -stride;
+        leg.rotation.x = swing * 0.68;
+        leg.position.y = 0.22 + Math.max(0, swing) * 0.05;
+      });
+    } else {
+      const radius = type === 'Tank' ? 0.102 : 0.188;
+      body.rotation.x = Math.sin(distance * Math.PI * 4) * weight * 0.035;
+      for (const wheel of joints.current?.children ?? []) {
+        wheel.rotation.z = -distance / (radius * SCALE);
+      }
+    }
+  });
+
   return (
-    <group scale={unit.player === 'Red' ? [0.86, 0.86, 0.86] : [-0.86, 0.86, 0.86]}>
-      <mesh geometry={unitGeometry(unit.type, unit.player)} {...events}>
-        <meshPhongMaterial
-          vertexColors
-          color={[brightness, brightness, brightness]}
-          specular="#535867"
-          shininess={26}
-        />
-      </mesh>
-      {unit.type === 'Chopper' && <Rotor />}
+    <group ref={figure}>
+      <group scale={[mirror * SCALE, SCALE, SCALE]}>
+        <group rotation-y={restAngle[type]}>
+          <mesh geometry={unitGeometry(type, player, !!move)} {...events}>
+            <Paint cooling={cooling} />
+          </mesh>
+          {move && (
+            <group ref={joints}>
+              {type === 'Infantry' && parts.legs.map(leg => (
+                <mesh key={leg.uuid} geometry={leg} position-y={0.22}><Paint cooling={cooling} /></mesh>
+              ))}
+              {type === 'Artillery' && (
+                <mesh geometry={parts.wheels} position-y={0.188}><Paint cooling={cooling} /></mesh>
+              )}
+              {type === 'Tank' && hubPositions.map(x => (
+                <mesh key={x} geometry={hubGeometry} position={[x, 0.102, 0]}><Paint cooling={cooling} /></mesh>
+              ))}
+            </group>
+          )}
+        </group>
+        {type === 'Chopper' && <Rotor />}
+      </group>
     </group>
   );
 }
@@ -53,12 +119,26 @@ interface UnitPieceProps extends UnitEvents {
   selected: boolean;
   hovered: boolean;
   cooling: boolean;
+  move?: UnitMove;
 }
 
-export function UnitPiece({ unit, selected, hovered, cooling, ...events }: UnitPieceProps) {
-  const inspect = selected || hovered;
+export function UnitPiece({ unit, selected, hovered, cooling, move, ...events }: UnitPieceProps) {
+  const piece = useRef<THREE.Group>(null);
+  const inspect = !move && (selected || hovered);
+
+  useLayoutEffect(() => {
+    if (!move) piece.current?.position.set(0, 0, 0);
+  }, [move]);
+
+  useFrame(() => {
+    if (!move || !piece.current) return;
+    const { x, z } = sampleMove(move, performance.now());
+    // The piece lives under its destination tile from the moment the move commits.
+    piece.current.position.set(x - unit.position[0], 0, z - unit.position[1]);
+  });
+
   return (
-    <group>
+    <group ref={piece}>
       <group position={[0, 0.074, 0]} scale={[0.9, 0.6, 0.9]}>
         <mesh position={[0, -0.02, 0]} rotation={[-Math.PI / 2, 0, 0]}>
           <circleGeometry args={[0.452, 32]} />
@@ -75,7 +155,7 @@ export function UnitPiece({ unit, selected, hovered, cooling, ...events }: UnitP
         </mesh>
       </group>
       <group position={[0, FIGURE_Y, 0]}>
-        <UnitModel unit={unit} cooling={cooling} events={events} />
+        <UnitModel unit={unit} move={move} cooling={cooling && !move} events={move ? undefined : events} />
       </group>
     </group>
   );

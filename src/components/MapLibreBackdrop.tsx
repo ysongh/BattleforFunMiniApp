@@ -5,7 +5,7 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 // ── Public handle ─────────────────────────────────────────────────────────
 
 export interface MapLibreBackdropHandle {
-  setCamera: (bearing: number, pitch: number, zoom: number) => void;
+  setCamera: (bearing: number, pitch: number, zoom: number, offsetX: number, offsetY: number) => void;
 }
 
 // ── Props ─────────────────────────────────────────────────────────────────
@@ -46,8 +46,11 @@ const MapLibreBackdrop = forwardRef<MapLibreBackdropHandle, MapLibreBackdropProp
     const mapRef       = useRef<maplibregl.Map | null>(null);
 
     useImperativeHandle(ref, () => ({
-      setCamera(bearing: number, pitch: number, zoom: number) {
-        mapRef.current?.jumpTo({ bearing, pitch, zoom });
+      setCamera(bearing, pitch, zoom, offsetX, offsetY) {
+        const origin = maplibregl.MercatorCoordinate.fromLngLat(center);
+        origin.x += offsetX;
+        origin.y += offsetY;
+        mapRef.current?.jumpTo({ bearing, pitch, zoom, center: origin.toLngLat() });
       },
     }));
 

@@ -5,8 +5,9 @@ import type { UnitType, Player, City, Unit, Tile } from '../types/game';
 import { computeAIAction } from '../lib/ai';
 import { calculateDamage, countPlayerUnits } from '../lib/combat';
 import { GRID_SIZE, setGridSize, COOLDOWN_DURATION, AP_REGEN_INTERVAL, AI_ACTION_INTERVAL, MAX_AP, UNIT_COSTS } from '../lib/constants';
-import { generateInitialGrid, calculateMovementRange as calcMovementRange, calculateAttackRange as calcAttackRange, findEnemiesInRange as findEnemies } from '../lib/grid';
+import { planMovement, generateInitialGrid, calculateMovementRange as calcMovementRange, calculateAttackRange as calcAttackRange, findEnemiesInRange as findEnemies } from '../lib/grid';
 import { createUnit } from '../lib/units';
+import { useUnitMoves } from '../components/useUnitMoves';
 import GameBoard3D from '../components/GameBoard3D';
 import MinimapOverlay from '../components/MinimapOverlay';
 import MapLibreBackdrop, { type MapLibreBackdropHandle } from '../components/MapLibreBackdrop';
@@ -84,6 +85,7 @@ const Game = () => {
   const MAP_SIZE = lobbyState?.mapSize ?? 10;
 
   const [grid, setGrid] = useState<Tile[][]>([]);
+  const { moves, animateMove, finishMove } = useUnitMoves();
   const [selectedUnit, setSelectedUnit] = useState<Unit | null>(null);
   const [movementRange, setMovementRange] = useState<[number, number][]>([]);
   const [attackRange, setAttackRange] = useState<[number, number][]>([]);
@@ -98,12 +100,15 @@ const Game = () => {
   const [isMuted, setIsMuted] = useState(false);
   const [terrainLoading, setTerrainLoading] = useState(true);
 
-  // Action menu state: shown after moving near enemies or onto a capturable city
-  const [actionMenu, setActionMenu] = useState<{
-    unit: Unit; x: number; y: number; justMoved: boolean;
-    canCapture: boolean;
-    enemies: { unit: Unit; x: number; y: number }[];
+  // Resolve against the current board when the orders appear. Blue can still
+  // move or deal damage while the selected piece travels.
+  const [pendingOrder, setPendingOrder] = useState<{
+    unitId: string; x: number; y: number; justMoved: boolean; canCapture: boolean;
   } | null>(null);
+  const actor = pendingOrder && grid[pendingOrder.y]?.[pendingOrder.x]?.unit;
+  const actionMenu = pendingOrder && actor?.id === pendingOrder.unitId
+    ? { ...pendingOrder, unit: actor, enemies: findEnemies(actor, pendingOrder.x, pendingOrder.y, grid) }
+    : null;
 
   // Factory menu state: shown when clicking an owned city with no unit
   const [factoryMenu, setFactoryMenu] = useState<{ x: number; y: number } | null>(null);
@@ -202,6 +207,8 @@ const Game = () => {
     }
 
     if (action.type === 'attack') {
+      const target = gridRef.current[action.targetY][action.targetX].unit;
+      if (target) finishMove(target.id);
       const defenderAfter = action.newGrid[action.targetY][action.targetX].unit;
 
       // Counter-attack: if the Red defender survived and is close-range, it retaliates
@@ -250,10 +257,11 @@ const Game = () => {
         playVictory(isMuted);
       }
     } else {
+      animateMove(action.unit, action.path);
       setGrid(action.newGrid);
       setGameStatus(`AI ${action.unit.type} moved`);
     }
-  }, [isMuted]);
+  }, [animateMove, finishMove, isMuted]);
 
   useEffect(() => {
     if (!isAIEnabled) return;
@@ -348,8 +356,6 @@ const Game = () => {
   };
 
 
-  // --- Movement range (Dijkstra) ---
-
   // --- Selection & interaction ---
 
   const handleUnitSelect = (x: number, y: number) => {
@@ -379,7 +385,6 @@ const Game = () => {
 
     setSelectedUnit(unit);
     playSelect(isMuted);
-    centerViewportOn(x, y);
 
     // Check for nearby actions: capture or attack
     const tile = grid[y][x];
@@ -388,7 +393,7 @@ const Game = () => {
     const nearbyEnemies = findEnemies(unit, x, y, grid);
 
     if (canCapture || nearbyEnemies.length > 0) {
-      setActionMenu({ unit, x, y, justMoved: false, canCapture, enemies: nearbyEnemies });
+      setPendingOrder({ unitId: unit.id, x, y, justMoved: false, canCapture });
       setGameStatus(canCapture ? 'Capture, attack, or continue?' : 'Attack or continue?');
       return;
     }
@@ -407,8 +412,8 @@ const Game = () => {
   };
 
   const handleTileClick = (x: number, y: number, screenX = window.innerWidth / 2, screenY = window.innerHeight / 2) => {
+    if (actionMenu) return;
     computeMenuAnchor(screenX, screenY);
-    if (actionMenu) return; // Block interaction while capture menu is open
     if (factoryMenu) { setFactoryMenu(null); return; } // Close factory menu on outside click
 
     if (!selectedUnit) {
@@ -461,55 +466,48 @@ const Game = () => {
       return;
     }
 
-    playMove(isMuted);
-    const updatedGrid = [...grid];
     const [oldX, oldY] = unit.position;
-    updatedGrid[oldY][oldX].unit = null;
+    const current = grid[oldY][oldX].unit;
+    const path = planMovement(unit, grid).pathTo(x, y);
+    // Blue may have moved or acted since the range was highlighted.
+    if (current?.id !== unit.id || !path.length) {
+      setSelectedUnit(null);
+      setMovementRange([]);
+      setAttackRange([]);
+      setGameStatus('Route unavailable. Select a unit again.');
+      return;
+    }
 
-    // Reset city capture progress if moving away
+    playMove(isMuted);
+    animateMove(current, path);
+    const updatedGrid = grid.map(row => row.slice());
     const oldTile = grid[oldY][oldX];
+    updatedGrid[oldY][oldX] = { ...oldTile, unit: null };
     if (oldTile.terrain.isCity) {
       const city = oldTile.terrain as City;
       if (city.owner !== unit.player && city.captureProgress > 0) {
-        city.captureProgress = 0;
-        updatedGrid[oldY][oldX].terrain = city;
+        updatedGrid[oldY][oldX].terrain = { ...city, captureProgress: 0 } as City;
       }
     }
 
-    const updatedUnit = { ...unit, position: [x, y] as [number, number] };
-    updatedGrid[y][x].unit = updatedUnit;
+    const updatedUnit = { ...current, position: [x, y] as [number, number] };
+    updatedGrid[y][x] = { ...grid[y][x], unit: updatedUnit };
 
     setGrid(updatedGrid);
     setActionPoints(prev => ({ ...prev, Red: prev.Red - 1 }));
     setSelectedUnit(null);
     setMovementRange([]);
     setAttackRange([]);
-    centerViewportOn(x, y);
 
     // Check for actions after moving: capture city or attack nearby enemies
     const destTile = updatedGrid[y][x];
     const canCapture = updatedUnit.type === 'Infantry' && !!destTile.terrain.isCity &&
       (!(destTile.terrain as City).owner || (destTile.terrain as City).owner !== updatedUnit.player);
 
-    // Find enemies in attack range from new position (use updatedGrid)
-    const nearbyEnemies: { unit: Unit; x: number; y: number }[] = [];
-    if (updatedUnit.attackRange > 0) {
-      for (let dy = -updatedUnit.attackRange; dy <= updatedUnit.attackRange; dy++) {
-        for (let dx = -updatedUnit.attackRange; dx <= updatedUnit.attackRange; dx++) {
-          const nx = x + dx;
-          const ny2 = y + dy;
-          if (nx < 0 || nx >= GRID_SIZE || ny2 < 0 || ny2 >= GRID_SIZE) continue;
-          if (Math.abs(dx) + Math.abs(dy) > updatedUnit.attackRange) continue;
-          const target = updatedGrid[ny2]?.[nx]?.unit;
-          if (target && target.player !== updatedUnit.player) {
-            nearbyEnemies.push({ unit: target, x: nx, y: ny2 });
-          }
-        }
-      }
-    }
+    const nearbyEnemies = findEnemies(updatedUnit, x, y, updatedGrid);
 
     if (canCapture || nearbyEnemies.length > 0) {
-      setActionMenu({ unit: updatedUnit, x, y, justMoved: true, canCapture, enemies: nearbyEnemies });
+      setPendingOrder({ unitId: unit.id, x, y, justMoved: true, canCapture });
       setGameStatus(canCapture && nearbyEnemies.length > 0
         ? 'Capture, attack, or wait?'
         : canCapture ? 'Capture or wait?' : 'Attack or wait?');
@@ -557,7 +555,7 @@ const Game = () => {
     setGrid(updatedGrid);
     setActionPoints(prev => ({ ...prev, Red: prev.Red - 1 }));
     setUnitCooldowns(prev => ({ ...prev, [unit.id]: Date.now() + COOLDOWN_DURATION }));
-    setActionMenu(null);
+    setPendingOrder(null);
   };
 
   // --- Factory: buy units on owned cities ---
@@ -592,7 +590,7 @@ const Game = () => {
   const handleWait = () => {
     if (!actionMenu) return;
     const { unit, justMoved } = actionMenu;
-    setActionMenu(null);
+    setPendingOrder(null);
 
     if (justMoved) {
       // Unit already spent AP on movement — start cooldown
@@ -621,10 +619,11 @@ const Game = () => {
     const updatedGrid = [...grid];
     const defender = updatedGrid[enemyY]?.[enemyX]?.unit;
     if (!defender) {
-      setActionMenu(null);
+      setPendingOrder(null);
       setGameStatus('Target is no longer available');
       return;
     }
+    finishMove(defender.id);
     const terrain = updatedGrid[enemyY][enemyX].terrain;
     const damage = calculateDamage(unit, defender, terrain);
     const updatedDefender = { ...defender, health: defender.health - damage };
@@ -669,7 +668,7 @@ const Game = () => {
       setActionPoints(prev => ({ ...prev, Red: prev.Red - 1 }));
     }
     setUnitCooldowns(prev => ({ ...prev, [unit.id]: Date.now() + COOLDOWN_DURATION }));
-    setActionMenu(null);
+    setPendingOrder(null);
 
     // Check win conditions
     if (countPlayerUnits(updatedGrid, 'Blue') === 0) {
@@ -698,6 +697,7 @@ const Game = () => {
       setGameStatus('Target is no longer available');
       return;
     }
+    finishMove(defender.id);
     const terrain = grid[y][x].terrain;
     const damage = calculateDamage(attacker, defender, terrain);
     const updatedDefender = { ...defender, health: defender.health - damage };
@@ -758,10 +758,6 @@ const Game = () => {
 
   // --- Viewport & navigation ---
 
-  // centerViewportOn is a no-op in 3D mode (OrbitControls handles camera)
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  const centerViewportOn = (_x: number, _y: number) => { /* no-op: 3D camera managed by OrbitControls */ };
-
   const findRedUnits = (): [number, number][] => {
     const units: [number, number][] = [];
     for (let y = 0; y < GRID_SIZE; y++)
@@ -771,6 +767,7 @@ const Game = () => {
   };
 
   const cycleToNextUnit = () => {
+    if (actionMenu) return;
     const units = findRedUnits().filter(([x, y]) => {
       const unit = grid[y]?.[x]?.unit;
       return unit ? !isUnitOnCooldown(unit.id) : false;
@@ -882,7 +879,7 @@ const Game = () => {
               type="button"
               className="focus-ring mt-4 flex min-h-10 w-full items-center justify-center gap-2 rounded-lg bg-cyan-400 px-3 text-xs font-black text-cyan-950 transition hover:bg-cyan-300 disabled:cursor-not-allowed disabled:opacity-40"
               onClick={cycleToNextUnit}
-              disabled={actionPoints.Red <= 0 || redUnitCount === 0}
+              disabled={!!actionMenu || actionPoints.Red <= 0 || redUnitCount === 0}
             >
               <IconPlayerTrackNext size={15} aria-hidden="true" /> Cycle to next unit
             </button>
@@ -963,6 +960,7 @@ const Game = () => {
           )}
 
           <GameBoard3D
+            moves={moves}
             grid={grid}
             selectedUnit={selectedUnit}
             movementRange={movementRange}
@@ -984,7 +982,7 @@ const Game = () => {
             {MAP_SIZE}×{MAP_SIZE} GRID
           </div>
 
-          <MinimapOverlay grid={grid} />
+          <MinimapOverlay grid={grid} moves={moves} />
 
           {winner && (
             <div className="absolute inset-0 z-40 grid place-items-center bg-slate-950/78 p-5 backdrop-blur-sm" role="dialog" aria-modal="true" aria-labelledby="mission-result-heading">
@@ -1174,7 +1172,7 @@ const Game = () => {
       )}
 
       {/* Action menu portal */}
-      {actionMenu && menuAnchor && createPortal(
+      {actionMenu && !moves[actionMenu.unit.id] && menuAnchor && createPortal(
         <div
           className="fixed z-[9999]"
           style={menuAnchor.isMobile

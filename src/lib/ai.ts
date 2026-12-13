@@ -1,6 +1,7 @@
 import type { Unit, Tile, UnitType, City } from '../types/game';
 import { GRID_SIZE, UNIT_COSTS } from './constants';
 import { calculateDamage } from './combat';
+import { planMovement } from './grid';
 import { createUnit } from './units';
 
 interface AIContext {
@@ -21,6 +22,7 @@ type AIAction = {
 } | {
   type: 'move';
   unit: Unit;
+  path: [number, number][];
   fromX: number;
   fromY: number;
   toX: number;
@@ -179,19 +181,7 @@ export const computeAIAction = (ctx: AIContext): AIAction | null => {
     return dist < nearestDist ? red : nearest;
   });
 
-  // Find valid moves (simple Manhattan for AI)
-  const validMoves: [number, number][] = [];
-  for (let dx = -unit.moveRange; dx <= unit.moveRange; dx++) {
-    for (let dy = -unit.moveRange; dy <= unit.moveRange; dy++) {
-      if (Math.abs(dx) + Math.abs(dy) > unit.moveRange) continue;
-      const nx = ux + dx, ny = uy + dy;
-      if (nx < 0 || nx >= GRID_SIZE || ny < 0 || ny >= GRID_SIZE) continue;
-      if (nx === ux && ny === uy) continue;
-      if (newGrid[ny][nx].unit !== null) continue;
-      validMoves.push([nx, ny]);
-    }
-  }
-
+  const { destinations: validMoves, pathTo } = planMovement(unit, grid);
   if (validMoves.length === 0) return null;
 
   let bestPos: [number, number];
@@ -208,5 +198,8 @@ export const computeAIAction = (ctx: AIContext): AIAction | null => {
   newGrid[uy][ux].unit = null;
   newGrid[bestPos[1]][bestPos[0]].unit = { ...unit, position: bestPos };
 
-  return { type: 'move', unit, fromX: ux, fromY: uy, toX: bestPos[0], toY: bestPos[1], newGrid };
+  return {
+    type: 'move', unit, fromX: ux, fromY: uy, toX: bestPos[0], toY: bestPos[1],
+    path: pathTo(...bestPos), newGrid,
+  };
 };

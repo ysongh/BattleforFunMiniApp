@@ -54,14 +54,15 @@ class Model {
   }
 }
 
-function infantry(paint: Paint) {
+function leg(m: Model, paint: Paint, s: number) {
+  m.box(rubber, [s * 0.102, 0.06, s * 0.05 + 0.025], [0.155, 0.12, 0.2], 0.035);
+  m.box(paint.shade, [s * 0.09, 0.156, s * 0.042], [0.13, 0.17, 0.135], 0.03, [0, 0, s * 0.17]);
+  m.box(paint.body, [s * 0.097, 0.147, s * 0.045 + 0.059], [0.11, 0.083, 0.047], 0.018);
+}
+
+function infantry(paint: Paint, moving: boolean) {
   const m = new Model();
-  // A staggered stance, boots, padded suit and field pack.
-  for (const s of [-1, 1]) {
-    m.box(rubber, [s * 0.102, 0.06, s * 0.05 + 0.025], [0.155, 0.12, 0.2], 0.035);
-    m.box(paint.shade, [s * 0.09, 0.156, s * 0.042], [0.13, 0.17, 0.135], 0.03, [0, 0, s * 0.17]);
-    m.box(paint.body, [s * 0.097, 0.147, s * 0.045 + 0.059], [0.11, 0.083, 0.047], 0.018);
-  }
+  if (!moving) for (const side of [-1, 1]) leg(m, paint, side);
   m.box(graphite, [0, 0.325, -0.135], [0.25, 0.26, 0.16], 0.04);
   m.box(paint.body, [0, 0.32, 0], [0.304, 0.241, 0.216], 0.055);
   m.box(rubber, [0, 0.238, 0], [0.327, 0.056, 0.234], 0.019);
@@ -97,19 +98,25 @@ function infantry(paint: Paint) {
     m.box(rubber, [s * 0.128, 0.318 + s * 0.016, 0.223], [0.096, 0.09, 0.105], 0.033);
   }
   const helmet = head.build().translate(0, -0.53, 0).rotateX(-0.29).translate(0, 0.53, 0);
-  return mergeGeometries([m.build(), helmet]).rotateY(0.46);
+  return mergeGeometries([m.build(), helmet]);
 }
 
-function tank(paint: Paint) {
+export const hubPositions = [-2, -1, 0, 1, 2].map(i => i * 0.119 - 0.025);
+
+function tankHubs(m: Model, x: number) {
+  for (const s of [-1, 1]) {
+    m.drum(steel, [x, 0.102, s * 0.297], 0.056, 0.018, axle);
+    m.drum(graphite, [x, 0.102, s * 0.308], 0.035, 0.015, axle);
+    m.box(steel, [x, 0.102, s * 0.316], [0.057, 0.012, 0.004]);
+  }
+}
+
+function tank(paint: Paint, moving: boolean) {
   const m = new Model();
+  if (!moving) for (const x of hubPositions) tankHubs(m, x);
   // Two independent track silhouettes with inset hubs and broad fenders.
   for (const s of [-1, 1]) {
     m.box(rubber, [-0.025, 0.108, s * 0.224], [0.684, 0.212, 0.153], 0.075);
-    for (let i = -2; i <= 2; i++) {
-      const x = i * 0.119 - 0.025;
-      m.drum(steel, [x, 0.102, s * 0.297], 0.056, 0.018, axle);
-      m.drum(graphite, [x, 0.102, s * 0.308], 0.035, 0.015, axle);
-    }
     for (const end of [-1, 1]) {
       for (const h of [0.073, 0.121, 0.169]) {
         m.box(graphite, [end * 0.338 - 0.025, h, s * 0.224], [0.022, 0.022, 0.135]);
@@ -139,18 +146,11 @@ function tank(paint: Paint) {
   m.drum(rubber, [0.5, 0.422, 0], 0.066, 0.11, horizontal);
   m.drum(steel, [0.557, 0.422, 0], 0.045, 0.009, horizontal);
   m.drum(rubber, [0.562, 0.422, 0], 0.032, 0.01, horizontal);
-  return m.build().rotateY(-0.54);
+  return m.build();
 }
 
-function artillery(paint: Paint) {
-  const m = new Model();
-  // A wide split carriage, two large wheels and angled side plates.
-  m.box(graphite, [0, 0.18, 0], [0.375, 0.113, 0.37], 0.037);
+function artilleryWheels(m: Model, paint: Paint) {
   for (const s of [-1, 1]) {
-    m.box(paint.shade, [-0.198, 0.123, s * 0.144], [0.417, 0.098, 0.085], 0.015, [0, s * 0.398, 0.35]);
-    m.box(graphite, [-0.377, 0.044, s * 0.222], [0.119, 0.088, 0.147], 0.02);
-    m.box(paint.body, [0.064, 0.33, s * 0.163], [0.231, 0.347, 0.1], 0.032, [0, 0, 0.35]);
-    m.box(white, [0.03, 0.428, s * 0.163], [0.234, 0.041, 0.104], 0.011, [0, 0, 0.35]);
     m.drum(rubber, [0, 0.188, s * 0.245], 0.186, 0.128, axle);
     m.drum(paint.body, [0, 0.188, s * 0.312], 0.131, 0.033, axle);
     m.drum(paint.shade, [0, 0.188, s * 0.331], 0.092, 0.017, axle);
@@ -160,6 +160,19 @@ function artillery(paint: Paint) {
       m.box(graphite, [0.181 * Math.cos(a), 0.188 + 0.181 * Math.sin(a), s * 0.245],
         [0.017, 0.043, 0.133], 0, [0, 0, a]);
     }
+  }
+}
+
+function artillery(paint: Paint, moving: boolean) {
+  const m = new Model();
+  if (!moving) artilleryWheels(m, paint);
+  // A wide split carriage, two large wheels and angled side plates.
+  m.box(graphite, [0, 0.18, 0], [0.375, 0.113, 0.37], 0.037);
+  for (const s of [-1, 1]) {
+    m.box(paint.shade, [-0.198, 0.123, s * 0.144], [0.417, 0.098, 0.085], 0.015, [0, s * 0.398, 0.35]);
+    m.box(graphite, [-0.377, 0.044, s * 0.222], [0.119, 0.088, 0.147], 0.02);
+    m.box(paint.body, [0.064, 0.33, s * 0.163], [0.231, 0.347, 0.1], 0.032, [0, 0, 0.35]);
+    m.box(white, [0.03, 0.428, s * 0.163], [0.234, 0.041, 0.104], 0.011, [0, 0, 0.35]);
   }
 
   const angle = 0.88;
@@ -175,7 +188,7 @@ function artillery(paint: Paint) {
   band(rubber, 0.547, 0.112, 0.145);
   band(steel, 0.607, 0.114, 0.034);
   band(rubber, 0.624, 0.078, 0.009);
-  return m.build().rotateY(-0.29);
+  return m.build();
 }
 
 function chopper(paint: Paint) {
@@ -201,7 +214,7 @@ function chopper(paint: Paint) {
     }
   }
   m.drum(graphite, [0, 0.582, 0], 0.045, 0.133);
-  return m.build().rotateY(-0.4);
+  return m.build();
 }
 
 function rotor() {
@@ -219,17 +232,33 @@ function rotor() {
 const builders = { Infantry: infantry, Tank: tank, Artillery: artillery, Chopper: chopper };
 const geometries = new Map<string, THREE.BufferGeometry>();
 
-// Only eight possible team/type combinations, reused across moves and matches.
-export function unitGeometry(type: UnitType, player: Player) {
-  const key = player + type;
+// Stationary miniatures keep a single mesh. Only moving pieces have joints.
+export function unitGeometry(type: UnitType, player: Player, moving = false) {
+  const articulated = moving && type !== 'Chopper';
+  const key = player + type + articulated;
   let geometry = geometries.get(key);
   if (!geometry) {
-    geometry = builders[type](paints[player]);
+    geometry = builders[type](paints[player], articulated);
     geometries.set(key, geometry);
   }
   return geometry;
 }
 
+function joints(paint: Paint) {
+  const legs = [-1, 1].map(s => {
+    const m = new Model();
+    leg(m, paint, s);
+    return m.build().translate(0, -0.22, 0);
+  });
+  const wheels = new Model();
+  artilleryWheels(wheels, paint);
+  return { legs, wheels: wheels.build().translate(0, -0.188, 0) };
+}
+
+const hubs = new Model();
+tankHubs(hubs, 0);
+export const hubGeometry = hubs.build().translate(0, -0.102, 0);
+export const movingParts = { Red: joints(paints.Red), Blue: joints(paints.Blue) };
 export const rotorGeometry = rotor();
 
 function base(paint: Paint) {

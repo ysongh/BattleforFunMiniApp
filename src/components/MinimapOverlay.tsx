@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
+import { type ActiveMoves, sampleMove } from '../lib/movement';
 import type { Tile, TerrainType } from '../types/game';
 
 // ── Coordinate mapping ────────────────────────────────────────────────────
@@ -54,14 +55,17 @@ function buildTileCollection(grid: Tile[][]): GeoJSON.FeatureCollection<GeoJSON.
   return { type: 'FeatureCollection', features };
 }
 
-function buildUnitCollection(grid: Tile[][]): GeoJSON.FeatureCollection<GeoJSON.Point, { color: string }> {
+function buildUnitCollection(grid: Tile[][], moves: ActiveMoves): GeoJSON.FeatureCollection<GeoJSON.Point, { color: string }> {
   const features: GeoJSON.Feature<GeoJSON.Point, { color: string }>[] = [];
   const gridSize = grid.length;
+  const now = performance.now();
   for (let y = 0; y < grid.length; y++) {
     for (let x = 0; x < (grid[y]?.length ?? 0); x++) {
       const unit = grid[y][x]?.unit;
       if (!unit) continue;
-      const [cx, cy] = gridToLngLat(x, y, gridSize);
+      const move = moves[unit.id];
+      const pose = move && sampleMove(move, now);
+      const [cx, cy] = gridToLngLat(pose?.x ?? x, pose?.z ?? y, gridSize);
       features.push({
         type: 'Feature',
         geometry: { type: 'Point', coordinates: [cx, cy] },
@@ -76,9 +80,9 @@ function buildUnitCollection(grid: Tile[][]): GeoJSON.FeatureCollection<GeoJSON.
 
 // ── Helpers ───────────────────────────────────────────────────────────────
 
-function pushData(map: maplibregl.Map, grid: Tile[][]) {
+function pushData(map: maplibregl.Map, grid: Tile[][], moves: ActiveMoves) {
   (map.getSource('tiles') as maplibregl.GeoJSONSource).setData(buildTileCollection(grid));
-  (map.getSource('units') as maplibregl.GeoJSONSource).setData(buildUnitCollection(grid));
+  (map.getSource('units') as maplibregl.GeoJSONSource).setData(buildUnitCollection(grid, moves));
 }
 
 function fitGrid(map: maplibregl.Map, gridSize: number) {
@@ -96,17 +100,18 @@ function fitGrid(map: maplibregl.Map, gridSize: number) {
 
 interface MinimapOverlayProps {
   grid: Tile[][];
+  moves: ActiveMoves;
 }
 
-export default function MinimapOverlay({ grid }: MinimapOverlayProps) {
+export default function MinimapOverlay({ grid, moves }: MinimapOverlayProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef       = useRef<maplibregl.Map | null>(null);
   const loadedRef    = useRef(false);
-  const latestGrid   = useRef(grid);
+  const latest = useRef({ grid, moves });
   const fittedSize   = useRef(0);
 
   // Keep a ref to the latest grid so the 'load' callback always sees current data.
-  useEffect(() => { latestGrid.current = grid; }, [grid]);
+  useEffect(() => { latest.current = { grid, moves }; }, [grid, moves]);
 
   // Initialise the MapLibre map once.
   useEffect(() => {
@@ -168,10 +173,11 @@ export default function MinimapOverlay({ grid }: MinimapOverlayProps) {
       loadedRef.current = true;
 
       // Hydrate immediately if grid is already available.
-      if (latestGrid.current.length > 0) {
-        pushData(map, latestGrid.current);
-        fitGrid(map, latestGrid.current.length);
-        fittedSize.current = latestGrid.current.length;
+      const { grid, moves } = latest.current;
+      if (grid.length > 0) {
+        pushData(map, grid, moves);
+        fitGrid(map, grid.length);
+        fittedSize.current = grid.length;
       }
     });
 
@@ -190,12 +196,22 @@ export default function MinimapOverlay({ grid }: MinimapOverlayProps) {
   // Sync unit positions whenever game state changes.
   useEffect(() => {
     if (!mapRef.current || !loadedRef.current || grid.length === 0) return;
-    pushData(mapRef.current, grid);
+    pushData(mapRef.current, grid, moves);
     if (fittedSize.current !== grid.length) {
       fitGrid(mapRef.current, grid.length);
       fittedSize.current = grid.length;
     }
-  }, [grid]);
+  }, [grid, moves]);
+
+  // Only stream the dots while a move is active. Terrain stays static.
+  useEffect(() => {
+    if (!Object.keys(moves).length) return;
+    const timer = window.setInterval(() => {
+      const source = mapRef.current?.getSource<maplibregl.GeoJSONSource>('units');
+      source?.setData(buildUnitCollection(grid, moves));
+    }, 50);
+    return () => window.clearInterval(timer);
+  }, [grid, moves]);
 
   return (
     <div

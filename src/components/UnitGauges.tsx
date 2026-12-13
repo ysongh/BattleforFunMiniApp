@@ -1,6 +1,7 @@
 import { useFrame } from '@react-three/fiber';
 import type { RefObject } from 'react';
 import { Vector3 } from 'three';
+import { type ActiveMoves, sampleMove } from '../lib/movement';
 import type { Tile, Unit } from '../types/game';
 
 export type GaugeAnchors = Map<HTMLDivElement, [number, number]>;
@@ -11,17 +12,18 @@ interface GaugeProps {
   selectedUnit: Unit | null;
   hoveredTile: string | null;
   cooldowns: Record<string, number>;
+  moves?: ActiveMoves;
   now: number;
 }
 
 // Keep every label in the same React tree as the rest of the HUD.
-export function UnitGauges({ anchors, grid, selectedUnit, hoveredTile, cooldowns, now }: GaugeProps) {
+export function UnitGauges({ anchors, grid, selectedUnit, hoveredTile, cooldowns, now, moves }: GaugeProps) {
   return grid.flatMap(row => row.map(({ unit, position }) => {
     if (!unit) return null;
     const health = unit.health;
     const color = health > 55 ? '#52f6b0' : health > 25 ? '#ffc457' : '#ff556b';
     const seconds = Math.ceil(((cooldowns[unit.id] ?? 0) - now) / 1000);
-    const inspect = selectedUnit?.id === unit.id || hoveredTile === position.join(',');
+    const inspect = !moves?.[unit.id] && (selectedUnit?.id === unit.id || hoveredTile === position.join(','));
     return (
       <div
         key={unit.id}
@@ -35,7 +37,7 @@ export function UnitGauges({ anchors, grid, selectedUnit, hoveredTile, cooldowns
         aria-label={`${unit.player} ${unit.type}, ${health} HP${seconds > 0 ? `, ${seconds}s cooldown` : ''}`}
       >
         {inspect && <span>{health} HP</span>}
-        {seconds > 0 && <span className="unit-cooldown">{seconds}s</span>}
+        {seconds > 0 && !moves?.[unit.id] && <span className="unit-cooldown">{seconds}s</span>}
         <div className="unit-health">
           <div style={{ width: `${health}%`, backgroundColor: color }} />
         </div>
@@ -46,20 +48,24 @@ export function UnitGauges({ anchors, grid, selectedUnit, hoveredTile, cooldowns
 
 // Project the bases into screen space without re-rendering React on camera motion.
 const point = new Vector3();
-export function PositionGauges({ anchors, grid }: Pick<GaugeProps, 'anchors' | 'grid'>) {
+export function PositionGauges({ anchors, grid, moves }: Pick<GaugeProps, 'anchors' | 'grid' | 'moves'>) {
   useFrame(({ camera, size }) => {
     const focalLength = size.height * camera.projectionMatrix.elements[5] / 2;
     const elevation = camera.matrixWorld.elements[9];
     const bearing = Math.atan2(camera.matrixWorld.elements[8], camera.matrixWorld.elements[10]);
     const dx = Math.round(Math.sin(bearing));
     const dz = Math.round(Math.cos(bearing));
+    const now = performance.now();
     for (const [node, [x, z]] of anchors.current) {
-      point.set(x, 0.116, z).applyMatrix4(camera.matrixWorldInverse);
+      const unit = grid[z]?.[x]?.unit;
+      const move = unit && moves?.[unit.id];
+      const pose = move && sampleMove(move, now);
+      point.set(pose?.x ?? x, 0.116, pose?.z ?? z).applyMatrix4(camera.matrixWorldInverse);
       const cell = focalLength / -point.z;
       point.applyMatrix4(camera.projectionMatrix);
       // Move the bar to the side of the base if another figure stands directly in front.
       const front = grid[z + dz]?.[x + dx]?.unit;
-      const side = front && elevation < 0.85 ? (front.player === 'Red' ? -0.32 : 0.32) : 0;
+      const side = !move && front && elevation < 0.85 ? (front.player === 'Red' ? -0.32 : 0.32) : 0;
       const left = Math.round((point.x + 1) * size.width / 2 + cell * side);
       const top = Math.round((1 - point.y) * size.height / 2 + cell * elevation * (side ? 0.15 : 0.30));
       const minScale = node.hasAttribute('data-inspect') ? 1 : 0.52;

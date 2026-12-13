@@ -84,50 +84,51 @@ export const generateInitialGrid = (terrainOverride?: TerrainType[][]): Tile[][]
   return grid;
 };
 
-export const calculateMovementRange = (unit: Unit, grid: Tile[][]): [number, number][] => {
-  const [startX, startY] = unit.position;
-  const budget = unit.moveRange;
+interface Step {
+  position: [number, number];
+  cost: number;
+  previous?: Step;
+}
 
-  const costMap = new Map<string, number>();
-  const queue: { x: number; y: number; cost: number }[] = [];
-  const validMovesSet = new Set<string>();
+// Keep the predecessor for each cheapest route so highlights, AI choices and
+// animation all agree. Friendly units permit transit but never a landing.
+export function planMovement(unit: Unit, grid: Tile[][]) {
+  const origin: Step = { position: unit.position, cost: 0 };
+  const best = new Map<string, Step>([[unit.position.join(','), origin]]);
+  const queue = [origin];
+  const destinations: [number, number][] = [];
 
-  costMap.set(`${startX},${startY}`, 0);
-  queue.push({ x: startX, y: startY, cost: 0 });
-
-  while (queue.length > 0) {
+  while (queue.length) {
     queue.sort((a, b) => a.cost - b.cost);
-    const { x, y, cost } = queue.shift()!;
-
+    const current = queue.shift();
+    if (!current || best.get(current.position.join(',')) !== current) continue;
+    const [x, y] = current.position;
     for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) {
-      const nx = x + dx, ny = y + dy;
-      if (nx < 0 || nx >= GRID_SIZE || ny < 0 || ny >= GRID_SIZE) continue;
+      const tile = grid[y + dy]?.[x + dx];
+      if (!tile || (tile.unit && tile.unit.player !== unit.player)) continue;
+      const cost = current.cost + (unit.type === 'Chopper' ? 1 : tile.terrain.movementCost);
+      const key = tile.position.join(',');
+      const known = best.get(key);
+      if (cost > unit.moveRange || (known && known.cost <= cost)) continue;
 
-      const tile = grid[ny][nx];
-      const stepCost = unit.type === 'Chopper' ? 1 : tile.terrain.movementCost;
-      const newCost = cost + stepCost;
-      if (newCost > budget) continue;
-
-      const key = `${nx},${ny}`;
-      const best = costMap.get(key);
-      if (best !== undefined && best <= newCost) continue;
-      costMap.set(key, newCost);
-
-      const occupant = tile.unit;
-      if (occupant === null) {
-        validMovesSet.add(key);
-        queue.push({ x: nx, y: ny, cost: newCost });
-      } else if (occupant.player === unit.player) {
-        queue.push({ x: nx, y: ny, cost: newCost });
-      }
+      const step: Step = { position: tile.position, cost, previous: current };
+      best.set(key, step);
+      queue.push(step);
+      if (!tile.unit && !known) destinations.push(tile.position);
     }
   }
 
-  return [...validMovesSet].map(key => {
-    const [kx, ky] = key.split(',').map(Number);
-    return [kx, ky] as [number, number];
-  });
-};
+  function pathTo(x: number, y: number): [number, number][] {
+    if (grid[y]?.[x]?.unit) return [];
+    const path: [number, number][] = [];
+    for (let step = best.get(`${x},${y}`); step; step = step.previous) path.push(step.position);
+    return path.reverse();
+  }
+
+  return { destinations, pathTo };
+}
+
+export const calculateMovementRange = (unit: Unit, grid: Tile[][]) => planMovement(unit, grid).destinations;
 
 export const calculateAttackRange = (unit: Unit, grid: Tile[][]): [number, number][] => {
   const [x, y] = unit.position;
@@ -155,7 +156,8 @@ export const findEnemiesInRange = (unit: Unit, ux: number, uy: number, grid: Til
   if (unit.attackRange <= 0) return enemies;
   for (let dy = -unit.attackRange; dy <= unit.attackRange; dy++) {
     for (let dx = -unit.attackRange; dx <= unit.attackRange; dx++) {
-      const nx = ux + dx, ny = uy + dy;
+      const nx = ux + dx;
+      const ny = uy + dy;
       if (nx < 0 || nx >= GRID_SIZE || ny < 0 || ny >= GRID_SIZE) continue;
       if (Math.abs(dx) + Math.abs(dy) > unit.attackRange) continue;
       const target = grid[ny]?.[nx]?.unit;

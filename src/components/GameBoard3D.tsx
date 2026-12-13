@@ -4,6 +4,8 @@ import { OrbitControls } from '@react-three/drei';
 import * as THREE from 'three';
 import type { Tile, Unit, TerrainType, City } from '../types/game';
 import type { MapLibreBackdropHandle } from './MapLibreBackdrop';
+import { type ActiveMoves, type UnitMove, sampleMove } from '../lib/movement';
+import { MovementTrail } from './MovementTrail';
 import { UnitGauges, PositionGauges, type GaugeAnchors } from './UnitGauges';
 import { FIGURE_Y, UnitModel, UnitPiece } from './UnitPiece';
 
@@ -34,12 +36,14 @@ interface TileProps {
   isAttack: boolean;
   isHovered: boolean;
   cooling: boolean;
+  move?: UnitMove;
+  onRoute: boolean;
   onClick: (e: ThreeEvent<MouseEvent>) => void;
   onPointerOver: (e: ThreeEvent<PointerEvent>) => void;
   onPointerOut: (e: ThreeEvent<PointerEvent>) => void;
 }
 
-function Tile3D({ tile, isSelected, isMovement, isAttack, isHovered, cooling, ...events }: TileProps) {
+function Tile3D({ tile, isSelected, isMovement, isAttack, isHovered, cooling, move, onRoute, ...events }: TileProps) {
   const [gx, gy] = tile.position;
   const terrainType = tile.terrain.type;
   // vh = visual height offset used for stacking decorations/highlights above ground
@@ -82,8 +86,8 @@ function Tile3D({ tile, isSelected, isMovement, isAttack, isHovered, cooling, ..
 
       {/* Make space for the piece while retaining the terrain and city ownership cues. */}
       <group
-        position={unit ? [unit.player === 'Red' ? -0.36 : 0.36, 0, -0.36] : [0, 0, 0]}
-        scale={unit ? 0.48 : 1}
+        position={unit || onRoute ? [unit?.player === 'Blue' ? 0.36 : -0.36, 0, -0.36] : [0, 0, 0]}
+        scale={unit || onRoute ? 0.48 : 1}
       >
         {/* Mountain peak */}
         {terrainType === 'Mountain' && (
@@ -151,6 +155,7 @@ function Tile3D({ tile, isSelected, isMovement, isAttack, isHovered, cooling, ..
           selected={isSelected}
           hovered={isHovered}
           cooling={cooling}
+          move={move}
           {...events}
         />
       )}
@@ -363,7 +368,7 @@ interface GridSceneProps extends GameBoard3DProps {
 
 function GridScene({
   grid, selectedUnit, movementRange, attackRange, unitCooldowns, now,
-  onTileClick, attackEvent, mapBackdropRef, hoveredTile, setHoveredTile,
+  onTileClick, attackEvent, mapBackdropRef, hoveredTile, setHoveredTile, moves = {},
 }: GridSceneProps) {
   const moveSet = new Set(movementRange.map(([x, y]) => `${x},${y}`));
   const attackSet = new Set(attackRange.map(([x, y]) => `${x},${y}`));
@@ -372,7 +377,14 @@ function GridScene({
   // original values: target (4.5, 0, 4.5), initial camera ~[4.5, 13, 16], maxDistance 24.
   const N = grid.length || 10;
   const center = (N - 1) / 2;
-  const ORBIT_TARGET = new THREE.Vector3(center, 0, center);
+  const controls = useRef<React.ComponentRef<typeof OrbitControls>>(null);
+  const manualControlAt = useRef(0);
+  const routeTiles = new Set<string>();
+  let follow: UnitMove | undefined;
+  for (const move of Object.values(moves)) {
+    for (const point of move.path) routeTiles.add(point.join(','));
+    if (move.player === 'Red' && (!follow || follow.start < move.start)) follow = move;
+  }
   const SCALE = N / 10;
 
   // ── MapLibre camera sync ──────────────────────────────────────────────────
@@ -383,13 +395,30 @@ function GridScene({
   const BASE_DIST = Math.sqrt(13 * 13 + 11.5 * 11.5); // ≈ 17.36 (10×10 reference)
   const BASE_ZOOM = 18;
 
-  const previousView = useRef<{ bearing: number; pitch: number; zoom: number } | null>(null);
+  const previousView = useRef<{ bearing: number; pitch: number; zoom: number; x: number; z: number } | null>(null);
+  const focus = useRef(new THREE.Vector3());
 
-  useFrame(({ camera }) => {
+  useFrame(({ camera, size }, delta) => {
+    const target = controls.current?.target;
+    if (!target) return;
+    // Keep the player's moving piece in view at close zoom. Translating both
+    // camera and target preserves the current zoom and viewing angle.
+    if (follow && follow.start > manualControlAt.current) {
+      const pose = sampleMove(follow, performance.now());
+      const screen = focus.current.set(pose.x, 0.3, pose.z).project(camera);
+      const edge = Math.max(Math.abs(screen.x), Math.abs(screen.y));
+      if (edge > 0.52) {
+        const pan = (1 - 0.52 / edge) * (1 - Math.exp(-7 * delta)) * pose.weight;
+        const shift = screen.set(pose.x - target.x, 0, pose.z - target.z).multiplyScalar(pan);
+        target.add(shift);
+        camera.position.add(shift);
+        camera.updateMatrixWorld();
+      }
+    }
     if (!mapBackdropRef?.current) return;
-    const dx = camera.position.x - ORBIT_TARGET.x;
-    const dy = camera.position.y - ORBIT_TARGET.y;
-    const dz = camera.position.z - ORBIT_TARGET.z;
+    const dx = camera.position.x - target.x;
+    const dy = camera.position.y - target.y;
+    const dz = camera.position.z - target.z;
 
     const bearing = Math.atan2(-dx, dz) * (180 / Math.PI);
     const horiz   = Math.sqrt(dx * dx + dz * dz);
@@ -400,13 +429,17 @@ function GridScene({
     const dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
     const zoom  = Math.max(10, Math.min(20, BASE_ZOOM - Math.log2(dist / BASE_DIST)));
 
+    // Translate the raster center by the same fraction of the Mercator world.
+    const worldPerCell = size.height * camera.projectionMatrix.elements[5] / (2 * dist * 512 * 2 ** zoom);
+    const x = (target.x - center) * worldPerCell;
+    const z = (target.z - center) * worldPerCell;
     const last = previousView.current;
-    if (!last ||
+    if (!last || Math.abs(x - last.x) > worldPerCell * 0.002 || Math.abs(z - last.z) > worldPerCell * 0.002 ||
         Math.abs(bearing - last.bearing) > 0.4 ||
         Math.abs(pitch - last.pitch) > 0.4 ||
         Math.abs(zoom - last.zoom) > 0.05) {
-      previousView.current = { bearing, pitch, zoom };
-      mapBackdropRef.current.setCamera(bearing, pitch, zoom);
+      previousView.current = { bearing, pitch, zoom, x, z };
+      mapBackdropRef.current.setCamera(bearing, pitch, zoom, x, z);
     }
   });
 
@@ -442,6 +475,8 @@ function GridScene({
       <ambientLight intensity={0.65} />
       <directionalLight position={[8, 14, 8]} intensity={1.1} />
       <OrbitControls
+        ref={controls}
+        onStart={() => { manualControlAt.current = performance.now(); }}
         target={[center, 0, center]}
         minPolarAngle={0.3}
         maxPolarAngle={Math.PI / 2.1}
@@ -468,6 +503,8 @@ function GridScene({
               isAttack={attackSet.has(key)}
               isHovered={hoveredTile === key}
               cooling={!!unit && unitCooldowns[unit.id] > now}
+              move={unit ? moves[unit.id] : undefined}
+              onRoute={routeTiles.has(key)}
               onClick={(e: ThreeEvent<MouseEvent>) => {
                 e.stopPropagation();
                 onTileClick(tx, ty, e.nativeEvent.clientX, e.nativeEvent.clientY);
@@ -483,6 +520,10 @@ function GridScene({
             />
           );
         })
+      )}
+
+      {Object.entries(moves).map(([id, move]) =>
+        (move.type === 'Tank' || move.type === 'Artillery') && <MovementTrail key={id} move={move} />,
       )}
 
       {/* Dying unit animations */}
@@ -551,6 +592,7 @@ function GridScene({
 // ── Public component ───────────────────────────────────────────────────────
 
 export interface GameBoard3DProps {
+  moves?: ActiveMoves;
   grid: Tile[][];
   selectedUnit: Unit | null;
   movementRange: [number, number][];
@@ -594,13 +636,14 @@ export default function GameBoard3D(props: GameBoard3DProps) {
       >
         <SceneClear />
         <GridScene {...props} hoveredTile={hoveredTile} setHoveredTile={setHoveredTile} />
-        <PositionGauges anchors={gauges} grid={props.grid} />
+        <PositionGauges anchors={gauges} grid={props.grid} moves={props.moves} />
       </Canvas>
       <UnitGauges
         anchors={gauges}
         grid={props.grid}
         selectedUnit={props.selectedUnit}
         hoveredTile={hoveredTile}
+        moves={props.moves}
         cooldowns={props.unitCooldowns}
         now={props.now}
       />

@@ -27,6 +27,7 @@ BattleforFunMiniApp is a turn-based strategy game inspired by Advance Wars, buil
 - **Lobby Location Picker**: Before starting, the host picks where to fight on an interactive MapLibre world map (`LocationPicker`). Click anywhere on the map or drag the red marker to choose any point on Earth; 6 preset cities (NYC, Paris, London, Tokyo, Rome, San Francisco) are available as quick picks. The chosen `[lng, lat]` is passed to `Game.tsx` via React Router navigation state (`location.state.battleLocation`).
 - **Multiple Unit Types**: Infantry, Tanks, Artillery, Chopper — each with distinct 3D shapes and stats. Choppers fly over every terrain (movement cost = 1 everywhere, including Water/Mountain).
 - Each miniature has a health bar at its base. Hover over a unit or select it to see exact HP. A countdown appears while the unit is recharging. The Unit intel panel shows the selected unit’s stats.
+- Both sides travel along terrain-aware routes. Infantry walk, tanks and artillery roll with dust trails, and choppers lift and bank. The base, health bar and minimap marker follow the same path.
 - **Movement and Attack Ranges**: Highlighted via colored overlay planes (blue = move, red = attack, yellow = selected)
 - **Hover Highlight**: Mousing over any tile shows a white semi-transparent overlay
 - **City Capture & Funds**: Infantry can capture neutral/enemy cities; capturing awards $1000
@@ -79,7 +80,7 @@ interface Unit {
 
 ### Movement Rules
 
-- **Dijkstra Pathfinding**: Movement respects terrain movement costs
+- `planMovement` in `src/lib/grid.ts` runs Dijkstra’s algorithm for both teams. It returns legal destinations and a `pathTo(x, y)` function. Routes include the starting tile. Friendly units allow passage, while enemy units block the route. An occupied tile cannot be a destination.
 - **Range Limit**: Units cannot move beyond their `moveRange`
 - **Collision Detection**: Units cannot move onto occupied tiles
 - **Grid Boundaries**: Movement is restricted to the active grid (`GRID_SIZE × GRID_SIZE`, set from the lobby's Map Size picker)
@@ -134,7 +135,7 @@ Game.tsx: tryAIAction() (useCallback)
     ├── Find available Blue units (not on cooldown, have AP)
     ├── Pick unit (difficulty-based selection)
     ├── Try attack first (difficulty-based targeting)
-    └── Fall back to move toward nearest enemy
+    ├── Choose a reachable destination and return its path for movement
     └── Returns { type: 'produce' | 'attack' | 'move', unit, newGrid, ... } or null
 
 tryAIAction then applies counter-attack damage on top of newGrid before
@@ -172,6 +173,7 @@ Game.tsx (state, logic)
 │   │   │   ├── Highlight overlay (blue/red/yellow transparent plane)
 │   │   │   ├── Hover overlay (white transparent plane on pointer-over)
 │   │   │   └── UnitPiece (team base, selection ring and clickable miniature)
+│   │   ├── MovementTrail (dust along tank and artillery paths)
 │   │   ├── DyingUnit × N (fall-fade-tilt animation + smoke particles on unit death)
 │   │   ├── Projectile (orange arc ball traveling attacker → defender on attack)
 │   │   ├── Projectile (second ball defender → attacker for counter-attacks)
@@ -204,12 +206,19 @@ The two teams face opposite ways on red or blue bases. Occupied tiles keep small
 | Artillery | Large wheels, split carriage and steeply raised silhouette |
 | Chopper | Two cockpit windows, landing skids and a spinning rotor |
 
-`unitModels.ts` merges painted parts into one cached geometry per team and unit type. The chopper rotor spins separately. Live and defeated units both use `UnitModel` so their appearance stays consistent during the fall and fade.
+`unitModels.ts` caches the merged geometry of stationary units. During movement, the model uses separate leg or wheel meshes for animation. The chopper rotor spins separately. Live and defeated units share `UnitModel`.
+
+### Animated movement
+
+`Game.tsx` commits the destination and deducts AP immediately. `useUnitMoves` tracks each active animation by unit ID, so concurrent moves finish independently. Follow-up orders appear on arrival and use the live board. An attack against a moving unit finishes its movement at the destination before combat. Players who prefer reduced motion skip travel and camera follow.
+
+`sampleMove` in `src/lib/movement.ts` interpolates the route using elapsed time, with acceleration, rounded turns and braking. Each journey lasts at most 1.75 seconds. The board and health bars sample each frame. The minimap updates its markers every 50 ms during travel.
 
 ### Camera & Controls
 
 - **Initial position**: `[center, 13·SCALE, center + 11.5·SCALE]` looking toward `[center, 0, center]`, where `center = (GRID_SIZE − 1) / 2` and `SCALE = GRID_SIZE / 10`. For a 10×10 grid this is `[4.5, 13, 16]` → `[4.5, 0, 4.5]`; for 20×20 it's `[9.5, 26, 32.5]` → `[9.5, 0, 9.5]`.
 - On portrait screens, the initial camera pulls back as needed to fit the near team.
+- The camera follows the most recent Red move near the edge of the screen. Manual camera input stops following that move. Blue moves leave the view alone.
 - **OrbitControls**: drag to rotate, scroll to zoom, right-drag to pan
 - `minDistance` / `maxDistance` scale linearly with `SCALE` so larger grids can be zoomed out further
 - `<Canvas key={N}>` remounts the canvas when grid size changes so the camera resets cleanly
@@ -217,14 +226,14 @@ The two teams face opposite ways on red or blue bases. Occupied tiles keep small
 
 ### MapLibre Backdrop Sync
 
-`GridScene` runs a `useFrame` loop that computes **bearing** and **pitch** from the Three.js camera position relative to the orbit target `[center, 0, center]`:
+`GridScene` runs a `useFrame` loop that computes **bearing** and **pitch** from the Three.js camera position relative to the current orbit target.
 
 ```typescript
 bearing = atan2(-dx, dz) * (180 / π)           // MapLibre bearing; 0° when camera is at +Z of target (grid y=0 = geographic north)
 pitch   = clamp(90 − atan2(dy, horiz) * (180/π), 0, 60)  // MapLibre: 0=top-down, 60=horizon
 ```
 
-Updates are throttled to fire only when bearing changes >0.4°, pitch changes >0.4°, or zoom changes >0.05. Changes are pushed imperatively via `mapBackdropRef.current.setCamera(bearing, pitch, zoom)` — no React state update, no re-render. `MapLibreBackdrop` calls `map.jumpTo({ bearing, pitch, zoom })` for instant (zero-lag) sync.
+The camera sends updates for changes in bearing, pitch, zoom or position. `mapBackdropRef.current.setCamera(bearing, pitch, zoom, offsetX, offsetY)` uses normalized Mercator offsets from the initial center to keep the backdrop aligned during panning. `MapLibreBackdrop` applies the view with `map.jumpTo`.
 
 Zoom is derived from camera distance to the orbit target. The unit-distance → MapLibre-zoom relationship is invariant across grid sizes (one cell is always 15 real metres), so `BASE_DIST` and `BASE_ZOOM` are constants — bigger grids just need the camera further out, and the log2 formula naturally produces a lower zoom:
 ```typescript
@@ -288,6 +297,8 @@ src/
 │   ├── GameBoard3D.tsx       # Transparent 3D canvas: units, decorations, highlights (r3f)
 │   ├── unitModels.ts         # Cached miniature and base geometry
 │   ├── UnitPiece.tsx         # Unit rendering, rotor animation and selection rings
+│   ├── MovementTrail.tsx     # Vehicle dust particles
+│   ├── useUnitMoves.ts       # Per-unit animation lifetimes and reduced motion
 │   ├── UnitGauges.tsx        # Screen-space health bars and cooldowns
 │   ├── LocationPicker.tsx    # Interactive MapLibre world map in the Lobby — click/drag marker or use presets
 │   ├── MapLibreBackdrop.tsx  # OSM raster map behind the 3D canvas; ResizeObserver init; setCamera() handle
@@ -297,6 +308,7 @@ src/
 │   ├── combat.ts             # Damage calculation, win condition checks
 │   ├── constants.ts          # Game constants, unit stats, terrain definitions; GRID_SIZE is a mutable `let` with setGridSize()
 │   ├── grid.ts               # Grid generation, movement/attack range, terrain helpers
+│   ├── movement.ts           # Path interpolation and travel timing
 │   ├── realMap.ts            # Overpass API fetch → TerrainType[][] grid; localStorage cache; multi-endpoint fallback
 │   ├── sounds.ts             # Tone.js synthesized sound effects (8 events)
 │   └── units.ts              # Unit factory (createUnit)
@@ -351,6 +363,7 @@ npm run dev
 
 ```typescript
 interface GameBoard3DProps {
+  moves?: ActiveMoves;
   grid: Tile[][];
   selectedUnit: Unit | null;
   movementRange: [number, number][];
@@ -367,7 +380,7 @@ interface GameBoard3DProps {
 
 ```typescript
 export interface MapLibreBackdropHandle {
-  setCamera: (bearing: number, pitch: number, zoom: number) => void;
+  setCamera: (bearing: number, pitch: number, zoom: number, offsetX: number, offsetY: number) => void;
 }
 ```
 
@@ -442,7 +455,6 @@ const [isMuted, setIsMuted] = useState(false);
 
 ### 3D / Visual
 
-- Unit movement animation: tween position from old to new tile
 - Camera auto-pan: smooth camera follow when selecting units
 - Terrain shadows and ambient occlusion
 

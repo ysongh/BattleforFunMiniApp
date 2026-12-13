@@ -199,7 +199,7 @@ export default function MinimapOverlay({ grid }: MinimapOverlayProps) {
 
   return (
     <div
-      className="absolute bottom-3 right-3 z-10 overflow-hidden rounded-xl border border-white/20 bg-slate-950 shadow-[0_14px_36px_rgba(0,0,0,0.35)]"
+      className="absolute bottom-3 left-3 sm:left-auto sm:right-3 z-10 overflow-hidden rounded-xl border border-white/20 bg-slate-950 shadow-[0_14px_36px_rgba(0,0,0,0.35)]"
       aria-label="North-up tactical minimap"
     >
       {/* MapLibre canvas */}

@@ -129,3 +129,65 @@ button,
     transition-duration: 0.01ms !important;
   }
 }
+
+.unit-gauge {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform: translateX(-200%);
+  pointer-events: none;
+  user-select: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  width: max-content;
+  padding: 2px 3px;
+  border-radius: 5px;
+  background: #10192b;
+  box-shadow: 0 1px 3px #02061755;
+  font: 800 10px/1.1 ui-sans-serif, system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  color: white;
+}
+
+.unit-gauge[data-inspect] {
+  z-index: 1;
+  min-width: 40px;
+}
+
+.unit-health {
+  width: 22px;
+  height: 3px;
+  border-radius: 2px;
+  overflow: hidden;
+  background: #485368;
+}
+
+.unit-health > div {
+  height: 100%;
+  transition: width 180ms;
+}
+
+.unit-cooldown {
+  color: #ffce6a;
+}
+
+.unit-gauge:has(.unit-cooldown):not([hidden]) {
+  display: grid;
+  grid-template-columns: auto auto;
+  gap: 3px;
+}
+
+.unit-gauge:has(.unit-cooldown) .unit-health {
+  width: 15px;
+}
+
+.unit-gauge[data-inspect] .unit-health {
+  grid-column: 1 / -1;
+  width: 100%;
+}
+
+.unit-gauge[hidden] {
+  display: none;
+}

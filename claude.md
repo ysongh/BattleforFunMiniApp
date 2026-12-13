@@ -26,7 +26,7 @@ BattleforFunMiniApp is a turn-based strategy game inspired by Advance Wars, buil
 - **Selectable Map Size**: The lobby's Game Settings panel offers a 10×10 / 15×15 / 20×20 picker. The chosen size is passed to `Game.tsx` via router state (`location.state.mapSize`), which calls `setGridSize()` on the constants module before generating the grid — `GRID_SIZE` is a mutable `let` binding so all downstream modules (grid.ts, ai.ts, combat.ts, realMap.ts) see the new value automatically. Camera target, distance limits, and MapLibre initial zoom in `GameBoard3D`/`Game.tsx` scale with grid size so larger boards fit the viewport.
 - **Lobby Location Picker**: Before starting, the host picks where to fight on an interactive MapLibre world map (`LocationPicker`). Click anywhere on the map or drag the red marker to choose any point on Earth; 6 preset cities (NYC, Paris, London, Tokyo, Rome, San Francisco) are available as quick picks. The chosen `[lng, lat]` is passed to `Game.tsx` via React Router navigation state (`location.state.battleLocation`).
 - **Multiple Unit Types**: Infantry, Tanks, Artillery, Chopper — each with distinct 3D shapes and stats. Choppers fly over every terrain (movement cost = 1 everywhere, including Water/Mountain).
-- **Health System**: Units have HP, attack, and defense values shown as floating labels
+- Each miniature has a health bar at its base. Hover over a unit or select it to see exact HP. A countdown appears while the unit is recharging. The Unit intel panel shows the selected unit’s stats.
 - **Movement and Attack Ranges**: Highlighted via colored overlay planes (blue = move, red = attack, yellow = selected)
 - **Hover Highlight**: Mousing over any tile shows a white semi-transparent overlay
 - **City Capture & Funds**: Infantry can capture neutral/enemy cities; capturing awards $1000
@@ -37,7 +37,7 @@ BattleforFunMiniApp is a turn-based strategy game inspired by Advance Wars, buil
   - **Long-range (Artillery)**: tall parabolic arc (`arcHeight = 1.2 + dist * 0.35`), travels in the full 450ms. Impact flash and counter-attack timing scale with the actual travel time so hits stay in sync
 - **Sound Effects**: Synthesized audio via Tone.js for all combat events — attack, impact, destroy, counter-attack, move, select, capture, victory, defeat; mute toggle in the UI
 - **MapLibre Terrain Backdrop**: A real OpenStreetMap raster map renders behind the transparent R3F canvas. There are no terrain tile meshes — units and decorations (trees, buildings, mountain peaks) sit directly on the map surface. The map bearing and pitch sync in real-time with the 3D camera via an imperative `MapLibreBackdropHandle` ref. The R3F canvas uses `gl={{ alpha: true, premultipliedAlpha: false }}` + a `SceneClear` component (via `useThree`) to ensure true WebGL compositing transparency. `MapLibreBackdrop` uses a `ResizeObserver` to defer map initialization until the container has non-zero CSS dimensions.
-- **MapLibre Minimap**: A responsive MapLibre map overlaid in the bottom-right corner shows terrain tiles and live unit positions (red/blue dots). It renders at 112×112px on mobile and 144×144px on larger screens, derives its orientation/bounds from the active grid size, and uses a minimal offline style with no external tile server.
+- **MapLibre Minimap**: A responsive MapLibre map shows terrain and live unit positions. It sits at the bottom left on narrow screens and the bottom right on larger screens. It renders at 112×112px on mobile and 144×144px on larger screens, derives its orientation/bounds from the active grid size, and uses a minimal offline style with no external tile server.
 
 ### AI Features
 
@@ -163,21 +163,21 @@ The 3D board is in `src/components/GameBoard3D.tsx`. It receives pure data props
 Game.tsx (state, logic)
 ├── MapLibreBackdrop.tsx (absolute z:0 — OSM raster map; ResizeObserver init; setCamera() handle)
 ├── GameBoard3D.tsx (absolute z:1 — transparent Canvas + OrbitControls)
-│   └── SceneClear (useThree — sets gl.setClearColor(0,0,0,0) + scene.background=null)
-│   └── GridScene (ambientLight, directionalLight, OrbitControls)
-│       ├── useFrame → computes bearing/pitch → calls mapBackdropRef.setCamera()
-│       ├── Tile3D × N² (one per grid cell, where N = GRID_SIZE — NO terrain mesh, units sit on the real map)
-│       │   ├── Invisible hitbox plane (single raycast target, prevents hover flicker)
-│       │   ├── Terrain decoration (mountain peak / forest tree / city buildings)
-│       │   ├── Highlight overlay (blue/red/yellow transparent plane)
-│       │   ├── Hover overlay (white transparent plane on pointer-over)
-│       │   ├── Unit mesh (Infantry figure / tank hull+turret / artillery+barrel / Chopper w/ spinning rotor)
-│       │   └── Html label (HP + cooldown timer via @react-three/drei)
-│       ├── DyingUnit × N (fall-fade-tilt animation + smoke particles on unit death)
-│       ├── Projectile (orange arc ball traveling attacker → defender on attack)
-│       ├── Projectile (second ball defender → attacker for counter-attacks)
-│       └── ImpactFlash × 1-2 (yellow plane burst at impact point; two shown when counter-attack occurs)
-└── MinimapOverlay.tsx (absolute z:10 bottom-right — unit position minimap)
+│   ├── SceneClear (useThree — sets gl.setClearColor(0,0,0,0) + scene.background=null)
+│   ├── GridScene (ambientLight, directionalLight, OrbitControls)
+│   │   ├── useFrame → computes bearing/pitch → calls mapBackdropRef.setCamera()
+│   │   ├── Tile3D × N² (one per grid cell, where N = GRID_SIZE — NO terrain mesh, units sit on the real map)
+│   │   │   ├── Invisible ground hitbox
+│   │   │   ├── Terrain decoration (mountain peak / forest tree / city buildings)
+│   │   │   ├── Highlight overlay (blue/red/yellow transparent plane)
+│   │   │   ├── Hover overlay (white transparent plane on pointer-over)
+│   │   │   └── UnitPiece (team base, selection ring and clickable miniature)
+│   │   ├── DyingUnit × N (fall-fade-tilt animation + smoke particles on unit death)
+│   │   ├── Projectile (orange arc ball traveling attacker → defender on attack)
+│   │   ├── Projectile (second ball defender → attacker for counter-attacks)
+│   │   └── ImpactFlash × 1-2 (yellow plane burst at impact point; two shown when counter-attack occurs)
+│   └── UnitGauges (DOM overlay positioned by PositionGauges)
+└── MinimapOverlay.tsx (unit position minimap)
 ```
 
 ### Terrain Visual Config
@@ -195,16 +195,21 @@ There are **no terrain tile meshes** — the real OSM map provides the visual gr
 
 ### Unit 3D Models
 
-| Unit | Shape | Notes |
-|------|-------|-------|
-| Infantry | Human figure (legs, torso, arms, head, helmet) holding an aiming rifle (brown stock + dark barrel) | Dimmed when on cooldown |
-| Tank | Box hull + box turret + barrel cylinder | Barrel points forward |
-| Artillery | Flat box base + angled long barrel | Barrel elevated ~36° |
-| Chopper | Body + cockpit glass + tail boom/fin + skids + spinning main rotor (via `useFrame`) | Hovers at y ≈ 0.38 so it reads as airborne |
+The two teams face opposite ways on red or blue bases. Occupied tiles keep smaller terrain decorations in a corner. A white ring marks the hovered piece and a gold ring marks the selection.
+
+| Unit | Distinguishing features |
+|------|-------------------------|
+| Infantry | Striped helmet, cyan visor, field pack and staggered stance |
+| Tank | Low tracked hull, inset wheels and striped turret |
+| Artillery | Large wheels, split carriage and steeply raised silhouette |
+| Chopper | Two cockpit windows, landing skids and a spinning rotor |
+
+`unitModels.ts` merges painted parts into one cached geometry per team and unit type. The chopper rotor spins separately. Live and defeated units both use `UnitModel` so their appearance stays consistent during the fall and fade.
 
 ### Camera & Controls
 
 - **Initial position**: `[center, 13·SCALE, center + 11.5·SCALE]` looking toward `[center, 0, center]`, where `center = (GRID_SIZE − 1) / 2` and `SCALE = GRID_SIZE / 10`. For a 10×10 grid this is `[4.5, 13, 16]` → `[4.5, 0, 4.5]`; for 20×20 it's `[9.5, 26, 32.5]` → `[9.5, 0, 9.5]`.
+- On portrait screens, the initial camera pulls back as needed to fit the near team.
 - **OrbitControls**: drag to rotate, scroll to zoom, right-drag to pan
 - `minDistance` / `maxDistance` scale linearly with `SCALE` so larger grids can be zoomed out further
 - `<Canvas key={N}>` remounts the canvas when grid size changes so the camera resets cleanly
@@ -243,11 +248,9 @@ The board container in `Game.tsx` uses CSS stacking: `MapLibreBackdrop` at `posi
 
 ### Click Handling & Hover Hitbox
 
-Each `Tile3D` contains a single invisible `planeGeometry` hitbox mesh positioned just above the tile surface. All pointer events (`onClick`, `onPointerOver`, `onPointerOut`) are attached **only to this hitbox**, not to the `<group>`.
+The tile’s invisible ground plane and the raised miniature mesh share the same click and hover handlers. Clicking the top of a unit selects its tile even if a different tile is visible behind it. The handler passes grid coordinates and the pointer’s screen position to `Game.tsx` for the action and factory menus.
 
-This is intentional — without it, the cursor moving between child meshes (terrain box, highlight plane, hover overlay, unit) causes r3f to fire `onPointerOut` + `onPointerOver` in quick succession as the raycast switches targets, producing a visible one-frame hover flicker. The single hitbox is always the topmost ray target, so hover state changes exactly once on enter and once on exit.
-
-The hitbox passes the grid coordinate plus the native `clientX/clientY` to `Game.tsx` via `onTileClick(x, y, screenX, screenY)`. The screen coordinates are used to position the action/factory popup menus.
+Health bars and cooldown timers share a pointer-transparent DOM overlay. `PositionGauges` projects each base into screen space every frame and moves its label to the side when another unit stands directly in front.
 
 ## UI Layout
 
@@ -283,9 +286,12 @@ src/
 │   └── Lobby.tsx             # Pre-game lobby; AI difficulty picker, settings, chat, and LocationPicker
 ├── components/
 │   ├── GameBoard3D.tsx       # Transparent 3D canvas: units, decorations, highlights (r3f)
+│   ├── unitModels.ts         # Cached miniature and base geometry
+│   ├── UnitPiece.tsx         # Unit rendering, rotor animation and selection rings
+│   ├── UnitGauges.tsx        # Screen-space health bars and cooldowns
 │   ├── LocationPicker.tsx    # Interactive MapLibre world map in the Lobby — click/drag marker or use presets
 │   ├── MapLibreBackdrop.tsx  # OSM raster map behind the 3D canvas; ResizeObserver init; setCamera() handle
-│   └── MinimapOverlay.tsx    # MapLibre minimap (terrain polygons + unit dots), bottom-right overlay
+│   └── MinimapOverlay.tsx    # MapLibre minimap (terrain polygons + unit dots)
 ├── lib/
 │   ├── ai.ts                 # AI decision logic (computeAIAction)
 │   ├── combat.ts             # Damage calculation, win condition checks

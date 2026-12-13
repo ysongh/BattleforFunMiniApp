@@ -1,0 +1,73 @@
+import { useFrame } from '@react-three/fiber';
+import type { RefObject } from 'react';
+import { Vector3 } from 'three';
+import type { Tile, Unit } from '../types/game';
+
+export type GaugeAnchors = Map<HTMLDivElement, [number, number]>;
+
+interface GaugeProps {
+  anchors: RefObject<GaugeAnchors>;
+  grid: Tile[][];
+  selectedUnit: Unit | null;
+  hoveredTile: string | null;
+  cooldowns: Record<string, number>;
+  now: number;
+}
+
+// Keep every label in the same React tree as the rest of the HUD.
+export function UnitGauges({ anchors, grid, selectedUnit, hoveredTile, cooldowns, now }: GaugeProps) {
+  return grid.flatMap(row => row.map(({ unit, position }) => {
+    if (!unit) return null;
+    const health = unit.health;
+    const color = health > 55 ? '#52f6b0' : health > 25 ? '#ffc457' : '#ff556b';
+    const seconds = Math.ceil(((cooldowns[unit.id] ?? 0) - now) / 1000);
+    const inspect = selectedUnit?.id === unit.id || hoveredTile === position.join(',');
+    return (
+      <div
+        key={unit.id}
+        ref={node => {
+          if (!node) return;
+          anchors.current.set(node, position);
+          return () => { anchors.current.delete(node); };
+        }}
+        className="unit-gauge"
+        data-inspect={inspect || undefined}
+        aria-label={`${unit.player} ${unit.type}, ${health} HP${seconds > 0 ? `, ${seconds}s cooldown` : ''}`}
+      >
+        {inspect && <span>{health} HP</span>}
+        {seconds > 0 && <span className="unit-cooldown">{seconds}s</span>}
+        <div className="unit-health">
+          <div style={{ width: `${health}%`, backgroundColor: color }} />
+        </div>
+      </div>
+    );
+  }));
+}
+
+// Project the bases into screen space without re-rendering React on camera motion.
+const point = new Vector3();
+export function PositionGauges({ anchors, grid }: Pick<GaugeProps, 'anchors' | 'grid'>) {
+  useFrame(({ camera, size }) => {
+    const focalLength = size.height * camera.projectionMatrix.elements[5] / 2;
+    const elevation = camera.matrixWorld.elements[9];
+    const bearing = Math.atan2(camera.matrixWorld.elements[8], camera.matrixWorld.elements[10]);
+    const dx = Math.round(Math.sin(bearing));
+    const dz = Math.round(Math.cos(bearing));
+    for (const [node, [x, z]] of anchors.current) {
+      point.set(x, 0.116, z).applyMatrix4(camera.matrixWorldInverse);
+      const cell = focalLength / -point.z;
+      point.applyMatrix4(camera.projectionMatrix);
+      // Move the bar to the side of the base if another figure stands directly in front.
+      const front = grid[z + dz]?.[x + dx]?.unit;
+      const side = front && elevation < 0.85 ? (front.player === 'Red' ? -0.32 : 0.32) : 0;
+      const left = Math.round((point.x + 1) * size.width / 2 + cell * side);
+      const top = Math.round((1 - point.y) * size.height / 2 + cell * elevation * (side ? 0.15 : 0.30));
+      const minScale = node.hasAttribute('data-inspect') ? 1 : 0.52;
+      const scale = Math.min(1.2, Math.max(minScale, cell / 54)).toFixed(2);
+      node.style.transform = `translate3d(${left}px, ${top}px, 0) translate(-50%, -50%) scale(${scale})`;
+      const hidden = point.z > 1 || point.z < -1;
+      if (node.hidden !== hidden) node.hidden = hidden;
+    }
+  });
+  return null;
+}

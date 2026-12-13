@@ -1,9 +1,11 @@
 import { useRef, useState, useEffect } from 'react';
 import { Canvas, useFrame, useThree, type ThreeEvent } from '@react-three/fiber';
-import { OrbitControls, Html } from '@react-three/drei';
+import { OrbitControls } from '@react-three/drei';
 import * as THREE from 'three';
 import type { Tile, Unit, TerrainType, City } from '../types/game';
 import type { MapLibreBackdropHandle } from './MapLibreBackdrop';
+import { UnitGauges, PositionGauges, type GaugeAnchors } from './UnitGauges';
+import { FIGURE_Y, UnitModel, UnitPiece } from './UnitPiece';
 
 // ── Terrain visual config ──────────────────────────────────────────────────
 
@@ -17,87 +19,11 @@ const TERRAIN_HEIGHT: Record<TerrainType, number> = {
   Water: 0.04,
 };
 
-const UNIT_BASE_COLOR: Record<string, string> = {
-  Red: '#ef4444',
-  Blue: '#3b82f6',
-};
-
-const UNIT_DIM_COLOR: Record<string, string> = {
-  Red: '#fca5a5',
-  Blue: '#93c5fd',
-};
-
 const CITY_OWNER_COLOR: Record<string, string> = {
   Red: '#fca5a5',
   Blue: '#93c5fd',
   none: '#d1d5db',
 };
-
-// ── Chopper ────────────────────────────────────────────────────────────────
-// Shared between live units and the dying-unit animation. Rotor spins via
-// useFrame for as long as the component is mounted.
-
-function Chopper({ baseColor }: { baseColor: string }) {
-  const rotorRef = useRef<THREE.Group>(null);
-  useFrame((_, delta) => {
-    if (rotorRef.current) rotorRef.current.rotation.y += delta * 18;
-  });
-  // Hovers slightly above the tile surface so it reads as airborne.
-  return (
-    <group position={[0, 0.38, 0]}>
-      {/* Body */}
-      <mesh castShadow>
-        <boxGeometry args={[0.34, 0.18, 0.24]} />
-        <meshLambertMaterial color={baseColor} />
-      </mesh>
-      {/* Cockpit glass */}
-      <mesh position={[0.14, 0.03, 0]}>
-        <sphereGeometry args={[0.11, 8, 8]} />
-        <meshLambertMaterial color="#1e3a8a" transparent opacity={0.7} />
-      </mesh>
-      {/* Tail boom */}
-      <mesh position={[-0.26, 0.02, 0]}>
-        <boxGeometry args={[0.32, 0.06, 0.06]} />
-        <meshLambertMaterial color={baseColor} />
-      </mesh>
-      {/* Tail fin */}
-      <mesh position={[-0.42, 0.08, 0]}>
-        <boxGeometry args={[0.04, 0.14, 0.04]} />
-        <meshLambertMaterial color={baseColor} />
-      </mesh>
-      {/* Tail rotor */}
-      <mesh position={[-0.42, 0.02, 0.06]} rotation={[Math.PI / 2, 0, 0]}>
-        <cylinderGeometry args={[0.09, 0.09, 0.01, 8]} />
-        <meshLambertMaterial color="#1f2937" transparent opacity={0.55} />
-      </mesh>
-      {/* Landing skids */}
-      <mesh position={[0, -0.11, 0.11]} rotation={[0, 0, Math.PI / 2]}>
-        <cylinderGeometry args={[0.015, 0.015, 0.3, 6]} />
-        <meshLambertMaterial color="#374151" />
-      </mesh>
-      <mesh position={[0, -0.11, -0.11]} rotation={[0, 0, Math.PI / 2]}>
-        <cylinderGeometry args={[0.015, 0.015, 0.3, 6]} />
-        <meshLambertMaterial color="#374151" />
-      </mesh>
-      {/* Main rotor mast */}
-      <mesh position={[0, 0.12, 0]}>
-        <cylinderGeometry args={[0.02, 0.02, 0.08, 6]} />
-        <meshLambertMaterial color="#374151" />
-      </mesh>
-      {/* Spinning main rotor */}
-      <group ref={rotorRef} position={[0, 0.17, 0]}>
-        <mesh>
-          <boxGeometry args={[0.8, 0.015, 0.05]} />
-          <meshLambertMaterial color="#1f2937" transparent opacity={0.5} />
-        </mesh>
-        <mesh rotation={[0, Math.PI / 2, 0]}>
-          <boxGeometry args={[0.8, 0.015, 0.05]} />
-          <meshLambertMaterial color="#1f2937" transparent opacity={0.5} />
-        </mesh>
-      </group>
-    </group>
-  );
-}
 
 // ── Single tile ────────────────────────────────────────────────────────────
 
@@ -107,14 +33,13 @@ interface TileProps {
   isMovement: boolean;
   isAttack: boolean;
   isHovered: boolean;
-  isUnitOnCooldown: boolean;
-  cooldownSecs: number;
+  cooling: boolean;
   onClick: (e: ThreeEvent<MouseEvent>) => void;
   onPointerOver: (e: ThreeEvent<PointerEvent>) => void;
   onPointerOut: (e: ThreeEvent<PointerEvent>) => void;
 }
 
-function Tile3D({ tile, isSelected, isMovement, isAttack, isHovered, isUnitOnCooldown, cooldownSecs, onClick, onPointerOver, onPointerOut }: TileProps) {
+function Tile3D({ tile, isSelected, isMovement, isAttack, isHovered, cooling, ...events }: TileProps) {
   const [gx, gy] = tile.position;
   const terrainType = tile.terrain.type;
   // vh = visual height offset used for stacking decorations/highlights above ground
@@ -137,13 +62,11 @@ function Tile3D({ tile, isSelected, isMovement, isAttack, isHovered, isUnitOnCoo
   return (
     <group position={[gx, 0, gy]}>
 
-      {/* Invisible hitbox — single ray target for click/hover, prevents flicker from child mesh transitions */}
+      {/* Ground hitbox. The raised figures also accept clicks above the tile. */}
       <mesh
         position={[0, vh + 0.06, 0]}
         rotation={[-Math.PI / 2, 0, 0]}
-        onClick={onClick}
-        onPointerOver={onPointerOver}
-        onPointerOut={onPointerOut}
+        {...events}
       >
         <planeGeometry args={[0.96, 0.96]} />
         <meshBasicMaterial transparent opacity={0} depthWrite={false} />
@@ -157,47 +80,53 @@ function Tile3D({ tile, isSelected, isMovement, isAttack, isHovered, isUnitOnCoo
         </mesh>
       )}
 
-      {/* Mountain peak */}
-      {terrainType === 'Mountain' && (
-        <mesh position={[0, vh + 0.22, 0]}>
-          <coneGeometry args={[0.28, 0.44, 4]} />
-          <meshLambertMaterial color="#9ca3af" />
-        </mesh>
-      )}
+      {/* Make space for the piece while retaining the terrain and city ownership cues. */}
+      <group
+        position={unit ? [unit.player === 'Red' ? -0.36 : 0.36, 0, -0.36] : [0, 0, 0]}
+        scale={unit ? 0.48 : 1}
+      >
+        {/* Mountain peak */}
+        {terrainType === 'Mountain' && (
+          <mesh position={[0, vh + 0.22, 0]}>
+            <coneGeometry args={[0.28, 0.44, 4]} />
+            <meshLambertMaterial color="#9ca3af" />
+          </mesh>
+        )}
 
-      {/* Forest tree trunk + crown */}
-      {terrainType === 'Forest' && (
-        <>
-          <mesh position={[0, vh + 0.08, 0]}>
-            <cylinderGeometry args={[0.05, 0.05, 0.16, 6]} />
-            <meshLambertMaterial color="#92400e" />
-          </mesh>
-          <mesh position={[0, vh + 0.28, 0]}>
-            <coneGeometry args={[0.22, 0.36, 6]} />
-            <meshLambertMaterial color="#166534" />
-          </mesh>
-        </>
-      )}
-
-      {/* City buildings */}
-      {isCity && (
-        <>
-          <mesh position={[0.16, vh + 0.16, 0.16]}>
-            <boxGeometry args={[0.24, 0.32, 0.24]} />
-            <meshLambertMaterial color={CITY_OWNER_COLOR[cityOwnerKey]} />
-          </mesh>
-          <mesh position={[-0.14, vh + 0.22, -0.14]}>
-            <boxGeometry args={[0.2, 0.44, 0.2]} />
-            <meshLambertMaterial color={CITY_OWNER_COLOR[cityOwnerKey]} />
-          </mesh>
-          {/* Capture progress bar */}
-          {city && city.captureProgress > 0 && (
-            <mesh position={[0, vh + 0.01, 0.42]}>
-              <boxGeometry args={[(city.captureProgress / 20) * 0.9, 0.04, 0.06]} />
-              <meshLambertMaterial color="#eab308" />
+        {/* Forest tree trunk + crown */}
+        {terrainType === 'Forest' && (
+          <>
+            <mesh position={[0, vh + 0.08, 0]}>
+              <cylinderGeometry args={[0.05, 0.05, 0.16, 6]} />
+              <meshLambertMaterial color="#92400e" />
             </mesh>
-          )}
-        </>
+            <mesh position={[0, vh + 0.28, 0]}>
+              <coneGeometry args={[0.22, 0.36, 6]} />
+              <meshLambertMaterial color="#166534" />
+            </mesh>
+          </>
+        )}
+
+        {/* City buildings */}
+        {isCity && (
+          <>
+            <mesh position={[0.16, vh + 0.16, 0.16]}>
+              <boxGeometry args={[0.24, 0.32, 0.24]} />
+              <meshLambertMaterial color={CITY_OWNER_COLOR[cityOwnerKey]} />
+            </mesh>
+            <mesh position={[-0.14, vh + 0.22, -0.14]}>
+              <boxGeometry args={[0.2, 0.44, 0.2]} />
+              <meshLambertMaterial color={CITY_OWNER_COLOR[cityOwnerKey]} />
+            </mesh>
+          </>
+        )}
+      </group>
+      {/* Capture progress bar */}
+      {city && city.captureProgress > 0 && (
+        <mesh position={[0, vh + 0.06, -0.43]}>
+          <boxGeometry args={[(city.captureProgress / 20) * 0.9, 0.04, 0.06]} />
+          <meshBasicMaterial color="#eab308" />
+        </mesh>
       )}
 
       {/* Highlight overlay */}
@@ -216,119 +145,14 @@ function Tile3D({ tile, isSelected, isMovement, isAttack, isHovered, isUnitOnCoo
         </mesh>
       )}
 
-      {/* Unit mesh */}
       {unit && (
-        <group position={[0, vh, 0]}>
-          {unit.type === 'Infantry' && (
-            <group>
-              {/* Left leg */}
-              <mesh position={[-0.065, 0.09, 0]} castShadow>
-                <cylinderGeometry args={[0.045, 0.045, 0.18, 6]} />
-                <meshLambertMaterial color={isUnitOnCooldown ? UNIT_DIM_COLOR[unit.player] : UNIT_BASE_COLOR[unit.player]} />
-              </mesh>
-              {/* Right leg */}
-              <mesh position={[0.065, 0.09, 0]} castShadow>
-                <cylinderGeometry args={[0.045, 0.045, 0.18, 6]} />
-                <meshLambertMaterial color={isUnitOnCooldown ? UNIT_DIM_COLOR[unit.player] : UNIT_BASE_COLOR[unit.player]} />
-              </mesh>
-              {/* Torso */}
-              <mesh position={[0, 0.29, 0]} castShadow>
-                <boxGeometry args={[0.2, 0.2, 0.13]} />
-                <meshLambertMaterial color={isUnitOnCooldown ? UNIT_DIM_COLOR[unit.player] : UNIT_BASE_COLOR[unit.player]} />
-              </mesh>
-              {/* Left arm — support hand on barrel */}
-              <mesh position={[0.02, 0.37, -0.07]} rotation={[-0.5, 0, 0.15]} castShadow>
-                <cylinderGeometry args={[0.035, 0.035, 0.18, 6]} />
-                <meshLambertMaterial color={isUnitOnCooldown ? UNIT_DIM_COLOR[unit.player] : UNIT_BASE_COLOR[unit.player]} />
-              </mesh>
-              {/* Right arm — trigger hand gripping stock */}
-              <mesh position={[0.13, 0.32, 0.03]} rotation={[-0.55, 0, -0.2]} castShadow>
-                <cylinderGeometry args={[0.035, 0.035, 0.18, 6]} />
-                <meshLambertMaterial color={isUnitOnCooldown ? UNIT_DIM_COLOR[unit.player] : UNIT_BASE_COLOR[unit.player]} />
-              </mesh>
-              {/* Head (skin tone) */}
-              <mesh position={[0, 0.48, 0]} castShadow>
-                <sphereGeometry args={[0.09, 8, 8]} />
-                <meshLambertMaterial color={isUnitOnCooldown ? '#d4a06a' : '#fbbf24'} />
-              </mesh>
-              {/* Helmet */}
-              <mesh position={[0, 0.535, 0]}>
-                <cylinderGeometry args={[0.11, 0.09, 0.07, 8]} />
-                <meshLambertMaterial color={isUnitOnCooldown ? UNIT_DIM_COLOR[unit.player] : UNIT_BASE_COLOR[unit.player]} />
-              </mesh>
-              {/* Rifle stock — at right shoulder */}
-              <mesh position={[0.1, 0.38, 0.1]} rotation={[-Math.PI / 2 + 0.2, 0, 0.06]}>
-                <boxGeometry args={[0.04, 0.09, 0.04]} />
-                <meshLambertMaterial color="#78350f" />
-              </mesh>
-              {/* Rifle barrel — pointing forward with slight upward angle */}
-              <mesh position={[0.07, 0.42, -0.06]} rotation={[-Math.PI / 2 + 0.2, 0, 0.06]}>
-                <cylinderGeometry args={[0.015, 0.015, 0.28, 6]} />
-                <meshLambertMaterial color="#1f2937" />
-              </mesh>
-            </group>
-          )}
-          {unit.type === 'Tank' && (
-            <>
-              {/* Hull */}
-              <mesh position={[0, 0.14, 0]} castShadow>
-                <boxGeometry args={[0.42, 0.28, 0.42]} />
-                <meshLambertMaterial
-                  color={isUnitOnCooldown ? UNIT_DIM_COLOR[unit.player] : UNIT_BASE_COLOR[unit.player]}
-                />
-              </mesh>
-              {/* Turret */}
-              <mesh position={[0, 0.32, 0]}>
-                <boxGeometry args={[0.26, 0.18, 0.26]} />
-                <meshLambertMaterial color={isUnitOnCooldown ? UNIT_DIM_COLOR[unit.player] : UNIT_BASE_COLOR[unit.player]} />
-              </mesh>
-              {/* Barrel */}
-              <mesh position={[0.28, 0.32, 0]} rotation={[0, 0, Math.PI / 2]}>
-                <cylinderGeometry args={[0.04, 0.04, 0.3, 6]} />
-                <meshLambertMaterial color="#374151" />
-              </mesh>
-            </>
-          )}
-          {unit.type === 'Artillery' && (
-            <>
-              {/* Base */}
-              <mesh position={[0, 0.1, 0]} castShadow>
-                <boxGeometry args={[0.38, 0.2, 0.38]} />
-                <meshLambertMaterial
-                  color={isUnitOnCooldown ? UNIT_DIM_COLOR[unit.player] : UNIT_BASE_COLOR[unit.player]}
-                />
-              </mesh>
-              {/* Long barrel angled up */}
-              <mesh position={[0.18, 0.28, 0]} rotation={[0, 0, -Math.PI / 5]}>
-                <cylinderGeometry args={[0.05, 0.05, 0.46, 6]} />
-                <meshLambertMaterial color="#374151" />
-              </mesh>
-            </>
-          )}
-          {unit.type === 'Chopper' && (
-            <Chopper
-              baseColor={isUnitOnCooldown ? UNIT_DIM_COLOR[unit.player] : UNIT_BASE_COLOR[unit.player]}
-            />
-          )}
-
-          {/* HP + cooldown label */}
-          <Html position={[0, 0.72, 0]} center distanceFactor={7}>
-            <div
-              style={{
-                background: 'rgba(0,0,0,0.72)',
-                color: 'white',
-                padding: '1px 4px',
-                borderRadius: 3,
-                fontSize: 10,
-                whiteSpace: 'nowrap',
-                pointerEvents: 'none',
-                userSelect: 'none',
-              }}
-            >
-              {unit.health}hp{isUnitOnCooldown ? ` ⏱${cooldownSecs}s` : ''}
-            </div>
-          </Html>
-        </group>
+        <UnitPiece
+          unit={unit}
+          selected={isSelected}
+          hovered={isHovered}
+          cooling={cooling}
+          {...events}
+        />
       )}
     </group>
   );
@@ -340,7 +164,6 @@ interface DyingEntry {
   unit: Unit;
   gx: number;
   gy: number;
-  h: number;
   startTime: number;
 }
 
@@ -352,7 +175,8 @@ const SMOKE_COUNT = 7;
 
 // Stable per-particle random offsets (generated once per mount)
 function makeParticles() {
-  return Array.from({ length: SMOKE_COUNT }, () => ({
+  return Array.from({ length: SMOKE_COUNT }, (_, id) => ({
+    id,
     dx: (Math.random() - 0.5) * 0.6,
     dz: (Math.random() - 0.5) * 0.6,
     speed: 0.9 + Math.random() * 0.8,
@@ -363,12 +187,12 @@ function makeParticles() {
 
 function SmokeParticles({ startTime }: { startTime: number }) {
   const refs = useRef<(THREE.Mesh | null)[]>([]);
-  const particles = useRef(makeParticles());
+  const [particles] = useState(makeParticles);
 
   useFrame(() => {
     const elapsed = (performance.now() - startTime) / DEATH_DURATION; // 0..1+
 
-    particles.current.forEach((p, i) => {
+    particles.forEach((p, i) => {
       const mesh = refs.current[i];
       if (!mesh) return;
 
@@ -387,9 +211,9 @@ function SmokeParticles({ startTime }: { startTime: number }) {
 
   return (
     <>
-      {particles.current.map((p, i) => (
+      {particles.map((p, i) => (
         <mesh
-          key={i}
+          key={p.id}
           ref={el => { refs.current[i] = el; }}
           visible={false}
         >
@@ -411,13 +235,13 @@ function DyingUnit({ entry, onDone }: { entry: DyingEntry; onDone: (id: string) 
     const t = Math.min(elapsed / DEATH_DURATION, 1);
 
     groupRef.current.scale.set(1 - t * 0.8, 1 - t, 1 - t * 0.8);
-    groupRef.current.position.y = entry.h - t * 0.15;
+    groupRef.current.position.y = FIGURE_Y - t * 0.15;
     groupRef.current.rotation.z = t * (Math.PI / 3);
 
     groupRef.current.traverse(obj => {
       const mesh = obj as THREE.Mesh;
       if (mesh.isMesh && mesh.material) {
-        const mat = mesh.material as THREE.MeshLambertMaterial;
+        const mat = mesh.material as THREE.Material;
         if (!mat.transparent) {
           mat.transparent = true;
           mat.needsUpdate = true;
@@ -432,84 +256,12 @@ function DyingUnit({ entry, onDone }: { entry: DyingEntry; onDone: (id: string) 
     }
   });
 
-  const { unit, gx, gy, h } = entry;
-  const color = UNIT_BASE_COLOR[unit.player];
-  const dimColor = UNIT_DIM_COLOR[unit.player];
+  const { unit, gx, gy } = entry;
 
   return (
-    <group ref={groupRef} position={[gx, h, gy]}>
+    <group ref={groupRef} position={[gx, FIGURE_Y, gy]}>
       <SmokeParticles startTime={entry.startTime} />
-      {unit.type === 'Infantry' && (
-        <group>
-          <mesh position={[-0.065, 0.09, 0]}>
-            <cylinderGeometry args={[0.045, 0.045, 0.18, 6]} />
-            <meshLambertMaterial color={color} />
-          </mesh>
-          <mesh position={[0.065, 0.09, 0]}>
-            <cylinderGeometry args={[0.045, 0.045, 0.18, 6]} />
-            <meshLambertMaterial color={color} />
-          </mesh>
-          <mesh position={[0, 0.29, 0]}>
-            <boxGeometry args={[0.2, 0.2, 0.13]} />
-            <meshLambertMaterial color={color} />
-          </mesh>
-          <mesh position={[0.02, 0.37, -0.07]} rotation={[-0.5, 0, 0.15]}>
-            <cylinderGeometry args={[0.035, 0.035, 0.18, 6]} />
-            <meshLambertMaterial color={color} />
-          </mesh>
-          <mesh position={[0.13, 0.32, 0.03]} rotation={[-0.55, 0, -0.2]}>
-            <cylinderGeometry args={[0.035, 0.035, 0.18, 6]} />
-            <meshLambertMaterial color={color} />
-          </mesh>
-          <mesh position={[0, 0.48, 0]}>
-            <sphereGeometry args={[0.09, 8, 8]} />
-            <meshLambertMaterial color="#fbbf24" />
-          </mesh>
-          <mesh position={[0, 0.535, 0]}>
-            <cylinderGeometry args={[0.11, 0.09, 0.07, 8]} />
-            <meshLambertMaterial color={color} />
-          </mesh>
-          {/* Rifle stock — at right shoulder */}
-          <mesh position={[0.1, 0.38, 0.1]} rotation={[-Math.PI / 2 + 0.2, 0, 0.06]}>
-            <boxGeometry args={[0.04, 0.09, 0.04]} />
-            <meshLambertMaterial color="#78350f" />
-          </mesh>
-          {/* Rifle barrel — pointing forward with slight upward angle */}
-          <mesh position={[0.07, 0.42, -0.06]} rotation={[-Math.PI / 2 + 0.2, 0, 0.06]}>
-            <cylinderGeometry args={[0.015, 0.015, 0.28, 6]} />
-            <meshLambertMaterial color="#1f2937" />
-          </mesh>
-        </group>
-      )}
-      {unit.type === 'Tank' && (
-        <>
-          <mesh position={[0, 0.14, 0]}>
-            <boxGeometry args={[0.42, 0.28, 0.42]} />
-            <meshLambertMaterial color={color} />
-          </mesh>
-          <mesh position={[0, 0.32, 0]}>
-            <boxGeometry args={[0.26, 0.18, 0.26]} />
-            <meshLambertMaterial color={dimColor} />
-          </mesh>
-          <mesh position={[0.28, 0.32, 0]} rotation={[0, 0, Math.PI / 2]}>
-            <cylinderGeometry args={[0.04, 0.04, 0.3, 6]} />
-            <meshLambertMaterial color="#374151" />
-          </mesh>
-        </>
-      )}
-      {unit.type === 'Artillery' && (
-        <>
-          <mesh position={[0, 0.1, 0]}>
-            <boxGeometry args={[0.38, 0.2, 0.38]} />
-            <meshLambertMaterial color={color} />
-          </mesh>
-          <mesh position={[0.18, 0.28, 0]} rotation={[0, 0, -Math.PI / 5]}>
-            <cylinderGeometry args={[0.05, 0.05, 0.46, 6]} />
-            <meshLambertMaterial color="#374151" />
-          </mesh>
-        </>
-      )}
-      {unit.type === 'Chopper' && <Chopper baseColor={color} />}
+      <UnitModel unit={unit} />
     </group>
   );
 }
@@ -604,22 +356,17 @@ function SceneClear() {
 
 // ── Grid scene (inside Canvas) ─────────────────────────────────────────────
 
-interface GridSceneProps {
-  grid: Tile[][];
-  selectedUnit: Unit | null;
-  movementRange: [number, number][];
-  attackRange: [number, number][];
-  unitCooldowns: Record<string, number>;
-  now: number;
-  onTileClick: (x: number, y: number, screenX: number, screenY: number) => void;
-  attackEvent: { attackerPos: [number, number]; defenderPos: [number, number]; timestamp: number; hasCounter: boolean } | null;
-  mapBackdropRef?: React.RefObject<MapLibreBackdropHandle | null>;
+interface GridSceneProps extends GameBoard3DProps {
+  hoveredTile: string | null;
+  setHoveredTile: React.Dispatch<React.SetStateAction<string | null>>;
 }
 
-function GridScene({ grid, selectedUnit, movementRange, attackRange, unitCooldowns, now, onTileClick, attackEvent, mapBackdropRef }: GridSceneProps) {
+function GridScene({
+  grid, selectedUnit, movementRange, attackRange, unitCooldowns, now,
+  onTileClick, attackEvent, mapBackdropRef, hoveredTile, setHoveredTile,
+}: GridSceneProps) {
   const moveSet = new Set(movementRange.map(([x, y]) => `${x},${y}`));
   const attackSet = new Set(attackRange.map(([x, y]) => `${x},${y}`));
-  const [hoveredTile, setHoveredTile] = useState<string | null>(null);
 
   // Grid-size-aware camera config. For a 10×10 grid this reproduces the
   // original values: target (4.5, 0, 4.5), initial camera ~[4.5, 13, 16], maxDistance 24.
@@ -636,9 +383,7 @@ function GridScene({ grid, selectedUnit, movementRange, attackRange, unitCooldow
   const BASE_DIST = Math.sqrt(13 * 13 + 11.5 * 11.5); // ≈ 17.36 (10×10 reference)
   const BASE_ZOOM = 18;
 
-  const lastBearingRef = useRef<number | null>(null);
-  const lastPitchRef   = useRef<number | null>(null);
-  const lastZoomRef    = useRef<number | null>(null);
+  const previousView = useRef<{ bearing: number; pitch: number; zoom: number } | null>(null);
 
   useFrame(({ camera }) => {
     if (!mapBackdropRef?.current) return;
@@ -655,57 +400,32 @@ function GridScene({ grid, selectedUnit, movementRange, attackRange, unitCooldow
     const dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
     const zoom  = Math.max(10, Math.min(20, BASE_ZOOM - Math.log2(dist / BASE_DIST)));
 
-    if (lastBearingRef.current === null ||
-        Math.abs(bearing - lastBearingRef.current) > 0.4 ||
-        Math.abs(pitch   - lastPitchRef.current!)  > 0.4 ||
-        Math.abs(zoom    - lastZoomRef.current!)    > 0.05) {
-      lastBearingRef.current = bearing;
-      lastPitchRef.current   = pitch;
-      lastZoomRef.current    = zoom;
+    const last = previousView.current;
+    if (!last ||
+        Math.abs(bearing - last.bearing) > 0.4 ||
+        Math.abs(pitch - last.pitch) > 0.4 ||
+        Math.abs(zoom - last.zoom) > 0.05) {
+      previousView.current = { bearing, pitch, zoom };
       mapBackdropRef.current.setCamera(bearing, pitch, zoom);
     }
   });
 
-  const isUnitOnCooldown = (id: string) => {
-    const cd = unitCooldowns[id];
-    return cd !== undefined && now < cd;
-  };
-
-  const getCooldownSecs = (id: string) => {
-    const cd = unitCooldowns[id];
-    if (!cd || now >= cd) return 0;
-    return Math.ceil((cd - now) / 1000);
-  };
-
   // ── Dying unit tracking ──────────────────────────────────────────────────
   const [dyingUnits, setDyingUnits] = useState<Map<string, DyingEntry>>(new Map);
-  const prevUnitsRef = useRef<Map<string, { unit: Unit; gx: number; gy: number; h: number }>>(new Map());
+  const prevUnitsRef = useRef(new Map<string, Omit<DyingEntry, 'startTime'>>());
 
   useEffect(() => {
-    const currentUnitIds = new Set<string>();
-    for (const row of grid)
-      for (const tile of row)
-        if (tile.unit) currentUnitIds.add(tile.unit.id);
-
+    const snapshot = new Map<string, Omit<DyingEntry, 'startTime'>>();
+    for (const row of grid) {
+      for (const { unit, position: [gx, gy] } of row) {
+        if (unit) snapshot.set(unit.id, { unit, gx, gy });
+      }
+    }
     const newDying = new Map<string, DyingEntry>();
     prevUnitsRef.current.forEach((entry, id) => {
-      if (!currentUnitIds.has(id) && !dyingUnits.has(id)) {
-        newDying.set(id, { ...entry, startTime: performance.now() });
-      }
+      if (!snapshot.has(id)) newDying.set(id, { ...entry, startTime: performance.now() });
     });
-
-    if (newDying.size > 0) {
-      setDyingUnits(prev => new Map([...prev, ...newDying]));
-    }
-
-    // Update prev snapshot
-    const snapshot = new Map<string, { unit: Unit; gx: number; gy: number; h: number }>();
-    for (const row of grid)
-      for (const tile of row)
-        if (tile.unit) {
-          const [gx, gy] = tile.position;
-          snapshot.set(tile.unit.id, { unit: tile.unit, gx, gy, h: 0.03 });
-        }
+    if (newDying.size) setDyingUnits(prev => new Map([...newDying, ...prev]));
     prevUnitsRef.current = snapshot;
   }, [grid]);
 
@@ -720,7 +440,7 @@ function GridScene({ grid, selectedUnit, movementRange, attackRange, unitCooldow
   return (
     <>
       <ambientLight intensity={0.65} />
-      <directionalLight position={[8, 14, 8]} intensity={1.1} castShadow />
+      <directionalLight position={[8, 14, 8]} intensity={1.1} />
       <OrbitControls
         target={[center, 0, center]}
         minPolarAngle={0.3}
@@ -734,8 +454,6 @@ function GridScene({ grid, selectedUnit, movementRange, attackRange, unitCooldow
           const [tx, ty] = tile.position;
           const key = `${tx},${ty}`;
           const unit = tile.unit;
-          const onCd = unit ? isUnitOnCooldown(unit.id) : false;
-          const cdSecs = unit ? getCooldownSecs(unit.id) : 0;
           const isSel =
             !!selectedUnit &&
             selectedUnit.position[0] === tx &&
@@ -749,8 +467,7 @@ function GridScene({ grid, selectedUnit, movementRange, attackRange, unitCooldow
               isMovement={moveSet.has(key)}
               isAttack={attackSet.has(key)}
               isHovered={hoveredTile === key}
-              isUnitOnCooldown={onCd}
-              cooldownSecs={cdSecs}
+              cooling={!!unit && unitCooldowns[unit.id] > now}
               onClick={(e: ThreeEvent<MouseEvent>) => {
                 e.stopPropagation();
                 onTileClick(tx, ty, e.nativeEvent.clientX, e.nativeEvent.clientY);
@@ -847,7 +564,8 @@ export interface GameBoard3DProps {
 }
 
 export default function GameBoard3D(props: GameBoard3DProps) {
-  const canvasRef = useRef<HTMLDivElement>(null);
+  const gauges = useRef<GaugeAnchors>(new Map());
+  const [hoveredTile, setHoveredTile] = useState<string | null>(null);
 
   if (!props.grid.length) return null;
 
@@ -859,17 +577,33 @@ export default function GameBoard3D(props: GameBoard3DProps) {
   return (
     // position: absolute + inset: 0 overlays the canvas exactly over the
     // MapLibreBackdrop (also absolute inset-0). z-index: 1 keeps it on top.
-    <div ref={canvasRef} style={{ position: 'absolute', inset: 0, zIndex: 1 }}>
+    <div style={{ position: 'absolute', inset: 0, zIndex: 1 }}>
       <Canvas
         key={N}
         camera={{ position: cameraPosition, fov: 42 }}
-        shadows
+        onCreated={({ camera, size }) => {
+          // Keep the near team's outer units in frame on portrait screens.
+          const target = new THREE.Vector3(center, 0, center);
+          const distance = camera.position.distanceTo(target);
+          const nearDepth = center * (camera.position.z - center) / distance;
+          const fit = nearDepth + center * camera.projectionMatrix.elements[5] * size.height / size.width;
+          if (fit > distance) camera.position.sub(target).setLength(fit).add(target);
+        }}
         gl={{ antialias: true, alpha: true, premultipliedAlpha: false }}
         style={{ background: 'transparent' }}
       >
         <SceneClear />
-        <GridScene {...props} />
+        <GridScene {...props} hoveredTile={hoveredTile} setHoveredTile={setHoveredTile} />
+        <PositionGauges anchors={gauges} grid={props.grid} />
       </Canvas>
+      <UnitGauges
+        anchors={gauges}
+        grid={props.grid}
+        selectedUnit={props.selectedUnit}
+        hoveredTile={hoveredTile}
+        cooldowns={props.unitCooldowns}
+        now={props.now}
+      />
     </div>
   );
 }

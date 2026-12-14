@@ -27,21 +27,25 @@ interface UnitEvents {
   onPointerOut: (e: ThreeEvent<PointerEvent>) => void;
 }
 
-function Paint({ cooling }: { cooling?: boolean }) {
+function Paint({ cooling, targetable }: { cooling?: boolean; targetable?: boolean }) {
   const brightness = cooling ? 1.05 : 2.2;
   return (
-    <meshPhongMaterial vertexColors color={[brightness, brightness, brightness]} specular="#535867" shininess={26} />
+    <meshPhongMaterial
+      vertexColors color={[brightness, brightness, brightness]} specular="#535867" shininess={26}
+      emissive={targetable ? '#ff233e' : '#000000'} emissiveIntensity={0.11}
+    />
   );
 }
 
 interface UnitModelProps {
   unit: Unit;
   cooling?: boolean;
+  targetable?: boolean;
   events?: UnitEvents;
   move?: UnitMove;
 }
 
-export function UnitModel({ unit, cooling, events, move }: UnitModelProps) {
+export function UnitModel({ unit, cooling, targetable, events, move }: UnitModelProps) {
   const { type, player } = unit;
   const mirror = player === 'Red' ? 1 : -1;
   const figure = useRef<THREE.Group>(null);
@@ -92,18 +96,18 @@ export function UnitModel({ unit, cooling, events, move }: UnitModelProps) {
       <group scale={[mirror * SCALE, SCALE, SCALE]}>
         <group rotation-y={restAngle[type]}>
           <mesh geometry={unitGeometry(type, player, !!move)} {...events}>
-            <Paint cooling={cooling} />
+            <Paint cooling={cooling} targetable={targetable} />
           </mesh>
           {move && (
             <group ref={joints}>
               {type === 'Infantry' && parts.legs.map(leg => (
-                <mesh key={leg.uuid} geometry={leg} position-y={0.22}><Paint cooling={cooling} /></mesh>
+                <mesh key={leg.uuid} geometry={leg} position-y={0.22}><Paint cooling={cooling} targetable={targetable} /></mesh>
               ))}
               {type === 'Artillery' && (
-                <mesh geometry={parts.wheels} position-y={0.188}><Paint cooling={cooling} /></mesh>
+                <mesh geometry={parts.wheels} position-y={0.188}><Paint cooling={cooling} targetable={targetable} /></mesh>
               )}
               {type === 'Tank' && hubPositions.map(x => (
-                <mesh key={x} geometry={hubGeometry} position={[x, 0.102, 0]}><Paint cooling={cooling} /></mesh>
+                <mesh key={x} geometry={hubGeometry} position={[x, 0.102, 0]}><Paint cooling={cooling} targetable={targetable} /></mesh>
               ))}
             </group>
           )}
@@ -117,12 +121,13 @@ export function UnitModel({ unit, cooling, events, move }: UnitModelProps) {
 interface UnitPieceProps extends UnitEvents {
   unit: Unit;
   selected: boolean;
+  targetable: boolean;
   hovered: boolean;
   cooling: boolean;
   move?: UnitMove;
 }
 
-export function UnitPiece({ unit, selected, hovered, cooling, move, ...events }: UnitPieceProps) {
+export function UnitPiece({ unit, selected, targetable, hovered, cooling, move, ...events }: UnitPieceProps) {
   const piece = useRef<THREE.Group>(null);
   const inspect = !move && (selected || hovered);
 
@@ -144,10 +149,16 @@ export function UnitPiece({ unit, selected, hovered, cooling, move, ...events }:
           <circleGeometry args={[0.452, 32]} />
           <meshBasicMaterial transparent opacity={0.24} color="#0f172a" depthWrite={false} />
         </mesh>
-        {inspect && (
-          <mesh rotation={[-Math.PI / 2, 0, 0]}>
-            <ringGeometry args={[0.412, 0.464, 48]} />
-            <meshBasicMaterial color={selected ? '#ffdf45' : '#fff'} />
+        {(inspect || targetable) && (
+          <mesh rotation={[-Math.PI / 2, 0, 0]} position-y={0.02}>
+            <ringGeometry args={[0.412, targetable ? 0.52 : 0.464, 48]} />
+            <meshBasicMaterial color={targetable ? '#ff173b' : selected ? '#ffdf45' : '#fff'} />
+          </mesh>
+        )}
+        {targetable && (
+          <mesh rotation={[-Math.PI / 2, 0, 0]} position-y={0.021}>
+            <ringGeometry args={[0.49, 0.525, 48]} />
+            <meshBasicMaterial color="#fff7f1" />
           </mesh>
         )}
         <mesh geometry={bases[unit.player]}>
@@ -155,7 +166,10 @@ export function UnitPiece({ unit, selected, hovered, cooling, move, ...events }:
         </mesh>
       </group>
       <group position={[0, FIGURE_Y, 0]}>
-        <UnitModel unit={unit} move={move} cooling={cooling && !move} events={move ? undefined : events} />
+        <UnitModel
+          unit={unit} move={move} cooling={cooling && !move} targetable={targetable}
+          events={move && !targetable ? undefined : events}
+        />
       </group>
     </group>
   );

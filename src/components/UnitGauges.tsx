@@ -1,3 +1,4 @@
+import { IconTarget } from '@tabler/icons-react';
 import { useFrame } from '@react-three/fiber';
 import type { RefObject } from 'react';
 import { Vector3 } from 'three';
@@ -10,6 +11,8 @@ interface GaugeProps {
   anchors: RefObject<GaugeAnchors>;
   grid: Tile[][];
   selectedUnit: Unit | null;
+  attackRange: [number, number][];
+  onTileClick: (x: number, y: number, screenX: number, screenY: number) => void;
   hoveredTile: string | null;
   cooldowns: Record<string, number>;
   moves?: ActiveMoves;
@@ -17,14 +20,18 @@ interface GaugeProps {
 }
 
 // Keep every label in the same React tree as the rest of the HUD.
-export function UnitGauges({ anchors, grid, selectedUnit, hoveredTile, cooldowns, now, moves }: GaugeProps) {
+export function UnitGauges({
+  anchors, grid, selectedUnit, attackRange, onTileClick, hoveredTile, cooldowns, now, moves,
+}: GaugeProps) {
   return grid.flatMap(row => row.map(({ unit, position, terrain }) => {
     const capture = terrain.isCity ? (terrain as City).captureProgress : 0;
     if (!unit && !capture) return null;
     const health = unit?.health ?? 0;
     const color = health > 55 ? '#52f6b0' : health > 25 ? '#ffc457' : '#ff556b';
     const seconds = unit ? Math.ceil(((cooldowns[unit.id] ?? 0) - now) / 1000) : 0;
-    const inspect = unit && !moves?.[unit.id] && (selectedUnit?.id === unit.id || hoveredTile === position.join(','));
+    const [x, y] = position;
+    const target = unit && attackRange.some(([tx, ty]) => tx === x && ty === y);
+    const inspect = unit && !target && !moves?.[unit.id] && (selectedUnit?.id === unit.id || hoveredTile === position.join(','));
     return (
       <div
         key={unit?.id ?? position.join(',')}
@@ -35,8 +42,20 @@ export function UnitGauges({ anchors, grid, selectedUnit, hoveredTile, cooldowns
         }}
         className="unit-gauge"
         data-inspect={inspect || undefined}
+        data-target={target || undefined}
         aria-label={unit ? `${unit.player} ${unit.type}, ${health} HP${seconds > 0 ? `, ${seconds}s cooldown` : ''}` : 'City'}
       >
+        {target && (
+          <button
+            type="button"
+            className="target-badge"
+            aria-label={`Attack ${unit.type} at ${x + 1}, ${y + 1}, ${health} HP`}
+            onClick={event => onTileClick(x, y, event.clientX, event.clientY)}
+          >
+            <IconTarget size={10} stroke={3} aria-hidden="true" />
+            {health}
+          </button>
+        )}
         {inspect && <span>{health} HP</span>}
         {unit && seconds > 0 && !moves?.[unit.id] && <span className="unit-cooldown">{seconds}s</span>}
         {unit && (
@@ -71,7 +90,8 @@ export function PositionGauges({ anchors, grid, moves }: Pick<GaugeProps, 'ancho
       const front = grid[z + dz]?.[x + dx]?.unit;
       const side = !move && front && elevation < 0.85 ? (front.player === 'Red' ? -0.32 : 0.32) : 0;
       const left = Math.round((point.x + 1) * size.width / 2 + cell * side);
-      const top = Math.round((1 - point.y) * size.height / 2 + cell * elevation * (side ? 0.15 : 0.30));
+      const offset = side ? 0.15 : node.hasAttribute('data-target') ? 0.43 : 0.3;
+      const top = Math.round((1 - point.y) * size.height / 2 + cell * elevation * offset);
       const minScale = node.hasAttribute('data-inspect') ? 1 : 0.52;
       const scale = Math.min(1.2, Math.max(minScale, cell / 54)).toFixed(2);
       node.style.transform = `translate3d(${left}px, ${top}px, 0) translate(-50%, -50%) scale(${scale})`;

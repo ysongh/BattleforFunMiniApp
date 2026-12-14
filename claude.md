@@ -28,7 +28,7 @@ BattleforFunMiniApp is a turn-based strategy game inspired by Advance Wars, buil
 - **Multiple Unit Types**: Infantry, Tanks, Artillery, Chopper — each with distinct 3D shapes and stats. Choppers fly over every terrain (movement cost = 1 everywhere, including Water/Mountain).
 - Each miniature has a health bar at its base. Hover over a unit or select it to see exact HP. A countdown appears while the unit is recharging. The Unit intel panel shows the selected unit’s stats.
 - Both sides travel along terrain-aware routes. Infantry walk, tanks and artillery roll with dust trails, and choppers lift and bank. The base, health bar and minimap marker follow the same path.
-- **Movement and Attack Ranges**: Highlighted via colored overlay planes (blue = move, red = attack, yellow = selected)
+- Blue tiles mark movement options. A gold ring marks the selected unit. Attackable enemies have red rings and clickable red health badges.
 - **Hover Highlight**: Mousing over any tile shows a white semi-transparent overlay
 - **City Capture & Funds**: Infantry can capture neutral/enemy cities; capturing awards $1000
 - **Counter-Attack System**: Close-range enemies (Infantry, Tank) retaliate when attacked; damage uses the same formula as a normal attack. Counter-attacks apply symmetrically — both when the player attacks AI units and when the AI attacks player units
@@ -100,7 +100,7 @@ counterDamage = calculateDamage(defender, attacker, attackerTerrain)
 ```
 Artillery (`attackRange === 3`) never counter-attacks.
 
-3. **Turn Sequence**: Move unit (optional) → Attack enemy (optional) → Unit goes on cooldown
+3. Artillery can move or attack once per cooldown. Its move immediately ends the action. Other player units can attack after movement before entering cooldown.
 
 4. **Unit Elimination**: Units with 0 HP are removed from the battlefield
 
@@ -118,9 +118,9 @@ Artillery (`attackRange === 3`) never counter-attacks.
 ### AP & Cooldown System
 
 - **Max AP**: 10 per player
-- **AP Cost**: 1 AP per move or attack
+- A move or stationary attack costs 1 AP. Infantry, Tanks and Choppers can attack after moving at no extra cost, including when the move spends the last AP. Capturing a city costs 1 AP separately.
 - **Cooldown**: Units lock for 10 seconds after any action
-- **AP Regen**: +1 AP every 20 seconds
+- Both teams regain 1 AP every 10 seconds.
 
 ## AI Implementation
 
@@ -257,9 +257,9 @@ The board container in `Game.tsx` uses CSS stacking: `MapLibreBackdrop` at `posi
 
 ### Click Handling & Hover Hitbox
 
-Each tile’s invisible ground plane, raised scenery and unit share the same click and hover handlers. Clicking the top of a unit selects its tile even if a different tile is visible behind it. The handler passes grid coordinates and the pointer’s screen position to `Game.tsx` for the action and factory menus.
+Each tile’s invisible ground plane, raised scenery and unit share the same click and hover handlers. Clicking the top of a unit selects its tile even if a different tile is visible behind it. The factory menu uses the pointer position. The selected unit and its options are derived from the live grid. Each red health badge is a keyboard-accessible button that uses the same tile handler as the model.
 
-Health bars and cooldown timers share a pointer-transparent DOM overlay. `PositionGauges` projects each base into screen space every frame and moves its label to the side when another unit stands directly in front.
+Health bars and cooldown timers let pointer events reach the board. The red target badges accept clicks and taps. `PositionGauges` projects each base into screen space every frame and moves its label to the side when another unit stands directly in front.
 
 ## UI Layout
 
@@ -342,8 +342,8 @@ npm run dev
 
 1. **Select a Unit**: Click on one of your red units in the 3D scene
 2. **Move**: Click a blue-highlighted tile to move there
-3. **Attack**: Click a red-highlighted enemy tile to attack
-4. **Action Menu**: After moving near an enemy or city, choose Capture / Attack / Wait
+3. Tap a red-marked enemy or its health badge to attack. The targets refresh as units move.
+4. Moving Artillery starts cooldown immediately. For other units with follow-up options, tap a marked enemy to attack, choose Capture with eligible infantry, or choose Wait to finish the action.
 5. **Factory**: Click an owned empty city to open the unit production menu
 
 ### Camera Navigation
@@ -434,9 +434,9 @@ useEffect(() => {
 
 ```typescript
 const [grid, setGrid] = useState<Tile[][]>([]);
-const [selectedUnit, setSelectedUnit] = useState<Unit | null>(null);
-const [movementRange, setMovementRange] = useState<[number, number][]>([]);
-const [attackRange, setAttackRange] = useState<[number, number][]>([]);
+const [selection, setSelection] = useState<{
+  unitId: string; x: number; y: number; justMoved: boolean;
+} | null>(null);
 const [actionPoints, setActionPoints] = useState<Record<Player, number>>({ Red: 5, Blue: 5 });
 const [unitCooldowns, setUnitCooldowns] = useState<Record<string, number>>({});
 const [resources, setResources] = useState<Record<Player, number>>({ Red: 1000, Blue: 1000 });

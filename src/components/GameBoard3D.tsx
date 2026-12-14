@@ -66,7 +66,7 @@ function Tile3D({ tile, grid, isSelected, isMovement, isAttack, isHovered, cooli
     : isMovement
       ? '#60a5fa'
       : isAttack
-        ? '#f87171'
+        ? '#ff304b'
         : null;
 
   return (
@@ -107,7 +107,7 @@ function Tile3D({ tile, grid, isSelected, isMovement, isAttack, isHovered, cooli
       {highlightColor && (
         <mesh position={[0, 0.045, 0]}>
           <boxGeometry args={[0.96, 0.03, 0.96]} />
-          <meshLambertMaterial color={highlightColor} transparent opacity={0.65} />
+          <meshLambertMaterial color={highlightColor} transparent opacity={isAttack ? 0.3 : 0.65} />
         </mesh>
       )}
 
@@ -123,6 +123,7 @@ function Tile3D({ tile, grid, isSelected, isMovement, isAttack, isHovered, cooli
         <UnitPiece
           unit={unit}
           selected={isSelected}
+          targetable={isAttack}
           hovered={isHovered}
           cooling={cooling}
           move={move}
@@ -478,7 +479,8 @@ function GridScene({
               onRoute={routeTiles.has(key)}
               onClick={(e: ThreeEvent<MouseEvent>) => {
                 e.stopPropagation();
-                onTileClick(tx, ty, e.nativeEvent.clientX, e.nativeEvent.clientY);
+                // A camera drag that ends on a target must not spend an order.
+                if (e.delta <= 5) onTileClick(tx, ty, e.nativeEvent.clientX, e.nativeEvent.clientY);
               }}
               onPointerOver={(e: ThreeEvent<PointerEvent>) => {
                 e.stopPropagation();
@@ -582,6 +584,7 @@ export default function GameBoard3D(props: GameBoard3DProps) {
 
   if (!props.grid.length) return null;
 
+  const overTarget = props.attackRange.some(([x, y]) => hoveredTile === `${x},${y}`);
   const N = props.grid.length;
   const center = (N - 1) / 2;
   const scale = N / 10;
@@ -590,7 +593,7 @@ export default function GameBoard3D(props: GameBoard3DProps) {
   return (
     // position: absolute + inset: 0 overlays the canvas exactly over the
     // MapLibreBackdrop (also absolute inset-0). z-index: 1 keeps it on top.
-    <div style={{ position: 'absolute', inset: 0, zIndex: 1 }}>
+    <div style={{ position: 'absolute', inset: 0, zIndex: 1, cursor: overTarget ? 'crosshair' : undefined }}>
       <Canvas
         key={N}
         camera={{ position: cameraPosition, fov: 42 }}
@@ -613,6 +616,8 @@ export default function GameBoard3D(props: GameBoard3DProps) {
         anchors={gauges}
         grid={props.grid}
         selectedUnit={props.selectedUnit}
+        attackRange={props.attackRange}
+        onTileClick={props.onTileClick}
         hoveredTile={hoveredTile}
         moves={props.moves}
         cooldowns={props.unitCooldowns}

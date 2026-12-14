@@ -156,7 +156,7 @@ button,
   min-width: 40px;
 }
 
-.unit-health {
+.unit-health, .city-capture {
   width: 22px;
   height: 3px;
   border-radius: 2px;
@@ -182,6 +182,18 @@ button,
 .unit-gauge:has(.unit-cooldown) .unit-health {
   width: 15px;
 }
+
+.city-capture {
+  grid-column: 1 / -1;
+  min-width: 22px;
+  width: 100%;
+  appearance: none;
+  border: 0;
+}
+
+.city-capture::-webkit-progress-bar { background: #485368; }
+.city-capture::-webkit-progress-value { background: #ffc439; }
+.city-capture::-moz-progress-bar { background: #ffc439; }
 
 .unit-gauge[data-inspect] .unit-health {
   grid-column: 1 / -1;

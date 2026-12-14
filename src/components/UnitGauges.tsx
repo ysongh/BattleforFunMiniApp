@@ -2,7 +2,7 @@ import { useFrame } from '@react-three/fiber';
 import type { RefObject } from 'react';
 import { Vector3 } from 'three';
 import { type ActiveMoves, sampleMove } from '../lib/movement';
-import type { Tile, Unit } from '../types/game';
+import type { City, Tile, Unit } from '../types/game';
 
 export type GaugeAnchors = Map<HTMLDivElement, [number, number]>;
 
@@ -18,15 +18,16 @@ interface GaugeProps {
 
 // Keep every label in the same React tree as the rest of the HUD.
 export function UnitGauges({ anchors, grid, selectedUnit, hoveredTile, cooldowns, now, moves }: GaugeProps) {
-  return grid.flatMap(row => row.map(({ unit, position }) => {
-    if (!unit) return null;
-    const health = unit.health;
+  return grid.flatMap(row => row.map(({ unit, position, terrain }) => {
+    const capture = terrain.isCity ? (terrain as City).captureProgress : 0;
+    if (!unit && !capture) return null;
+    const health = unit?.health ?? 0;
     const color = health > 55 ? '#52f6b0' : health > 25 ? '#ffc457' : '#ff556b';
-    const seconds = Math.ceil(((cooldowns[unit.id] ?? 0) - now) / 1000);
-    const inspect = !moves?.[unit.id] && (selectedUnit?.id === unit.id || hoveredTile === position.join(','));
+    const seconds = unit ? Math.ceil(((cooldowns[unit.id] ?? 0) - now) / 1000) : 0;
+    const inspect = unit && !moves?.[unit.id] && (selectedUnit?.id === unit.id || hoveredTile === position.join(','));
     return (
       <div
-        key={unit.id}
+        key={unit?.id ?? position.join(',')}
         ref={node => {
           if (!node) return;
           anchors.current.set(node, position);
@@ -34,13 +35,16 @@ export function UnitGauges({ anchors, grid, selectedUnit, hoveredTile, cooldowns
         }}
         className="unit-gauge"
         data-inspect={inspect || undefined}
-        aria-label={`${unit.player} ${unit.type}, ${health} HP${seconds > 0 ? `, ${seconds}s cooldown` : ''}`}
+        aria-label={unit ? `${unit.player} ${unit.type}, ${health} HP${seconds > 0 ? `, ${seconds}s cooldown` : ''}` : 'City'}
       >
         {inspect && <span>{health} HP</span>}
-        {seconds > 0 && !moves?.[unit.id] && <span className="unit-cooldown">{seconds}s</span>}
-        <div className="unit-health">
-          <div style={{ width: `${health}%`, backgroundColor: color }} />
-        </div>
+        {unit && seconds > 0 && !moves?.[unit.id] && <span className="unit-cooldown">{seconds}s</span>}
+        {unit && (
+          <div className="unit-health">
+            <div style={{ width: `${health}%`, backgroundColor: color }} />
+          </div>
+        )}
+        {capture > 0 && <progress className="city-capture" aria-label="City capture" value={capture} max={20} />}
       </div>
     );
   }));

@@ -2,10 +2,11 @@ import { useRef, useState, useEffect } from 'react';
 import { Canvas, useFrame, useThree, type ThreeEvent } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
 import * as THREE from 'three';
-import type { Tile, Unit, TerrainType, City } from '../types/game';
+import type { Tile, Unit, TerrainType } from '../types/game';
 import type { MapLibreBackdropHandle } from './MapLibreBackdrop';
 import { type ActiveMoves, type UnitMove, sampleMove } from '../lib/movement';
 import { MovementTrail } from './MovementTrail';
+import { terrainGeometry } from './terrainModels';
 import { UnitGauges, PositionGauges, type GaugeAnchors } from './UnitGauges';
 import { FIGURE_Y, UnitModel, UnitPiece } from './UnitPiece';
 
@@ -21,16 +22,24 @@ const TERRAIN_HEIGHT: Record<TerrainType, number> = {
   Water: 0.04,
 };
 
-const CITY_OWNER_COLOR: Record<string, string> = {
-  Red: '#fca5a5',
-  Blue: '#93c5fd',
-  none: '#d1d5db',
-};
+const terrainPaint = new THREE.MeshPhongMaterial({
+  vertexColors: true,
+  flatShading: true,
+  color: new THREE.Color(2.15, 2.15, 2.15),
+  specular: '#202637',
+});
+const hitPlane = new THREE.PlaneGeometry(0.96, 0.96);
+const hitMaterial = new THREE.MeshBasicMaterial({ visible: false });
+const highlightFrame = new THREE.RingGeometry(0.626, 0.679, 4, 1, Math.PI / 4);
+const contact = new THREE.CircleGeometry(0.474, 16);
+const blockShadow = new THREE.PlaneGeometry(0.873, 0.85);
+const shadow = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.18, color: '#152330', depthWrite: false });
 
 // ── Single tile ────────────────────────────────────────────────────────────
 
 interface TileProps {
   tile: Tile;
+  grid: Tile[][];
   isSelected: boolean;
   isMovement: boolean;
   isAttack: boolean;
@@ -43,12 +52,13 @@ interface TileProps {
   onPointerOut: (e: ThreeEvent<PointerEvent>) => void;
 }
 
-function Tile3D({ tile, isSelected, isMovement, isAttack, isHovered, cooling, move, onRoute, ...events }: TileProps) {
+function Tile3D({ tile, grid, isSelected, isMovement, isAttack, isHovered, cooling, move, onRoute, ...events }: TileProps) {
   const [gx, gy] = tile.position;
-  const terrainType = tile.terrain.type;
-  // vh = visual height offset used for stacking decorations/highlights above ground
-  const vh = 0.03;
-  const unit = tile.unit;
+  const { unit, terrain } = tile;
+  const scenery = terrainGeometry(tile, grid);
+  const raised = terrain.type === 'Forest' || terrain.type === 'Mountain' || terrain.type === 'City';
+  const compact = raised && (!!unit || onRoute);
+  const angle = terrain.type === 'Mountain' || terrain.type === 'Forest' ? gx * 1.35 + gy * 2.19 : 0;
 
   // Highlight ring color priority: selected > movement > attack
   const highlightColor = isSelected
@@ -59,83 +69,43 @@ function Tile3D({ tile, isSelected, isMovement, isAttack, isHovered, cooling, mo
         ? '#f87171'
         : null;
 
-  const isCity = tile.terrain.isCity;
-  const city = isCity ? (tile.terrain as City) : null;
-  const cityOwnerKey = city?.owner ?? 'none';
-
   return (
     <group position={[gx, 0, gy]}>
-
-      {/* Ground hitbox. The raised figures also accept clicks above the tile. */}
       <mesh
-        position={[0, vh + 0.06, 0]}
+        geometry={hitPlane}
+        material={hitMaterial}
+        position={[0, 0.09, 0]}
         rotation={[-Math.PI / 2, 0, 0]}
         {...events}
-      >
-        <planeGeometry args={[0.96, 0.96]} />
-        <meshBasicMaterial transparent opacity={0} depthWrite={false} />
-      </mesh>
+      />
 
-      {/* Water surface */}
-      {terrainType === 'Water' && (
-        <mesh position={[0, vh + 0.02, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-          <planeGeometry args={[0.96, 0.96]} />
-          <meshLambertMaterial color="#3b82f6" transparent opacity={0.7} />
-        </mesh>
+      {/* Keep roads and water continuous. Only tall scenery yields to passing pieces. */}
+      {scenery && (
+        <group
+          position={compact ? [unit?.player === 'Blue' ? 0.3 : -0.3, 0, -0.3] : [0, 0, 0]}
+          scale={compact ? 0.44 : 1}
+        >
+          {raised && (
+            <mesh
+              geometry={terrain.isCity ? blockShadow : contact}
+              material={shadow}
+              rotation={[-Math.PI / 2, 0, 0]}
+              position={[-0.028, 0.003, 0.018]}
+            />
+          )}
+          <mesh geometry={scenery} material={terrainPaint} rotation-y={angle} {...(raised ? events : {})} />
+        </group>
       )}
 
-      {/* Make space for the piece while retaining the terrain and city ownership cues. */}
-      <group
-        position={unit || onRoute ? [unit?.player === 'Blue' ? 0.36 : -0.36, 0, -0.36] : [0, 0, 0]}
-        scale={unit || onRoute ? 0.48 : 1}
-      >
-        {/* Mountain peak */}
-        {terrainType === 'Mountain' && (
-          <mesh position={[0, vh + 0.22, 0]}>
-            <coneGeometry args={[0.28, 0.44, 4]} />
-            <meshLambertMaterial color="#9ca3af" />
-          </mesh>
-        )}
-
-        {/* Forest tree trunk + crown */}
-        {terrainType === 'Forest' && (
-          <>
-            <mesh position={[0, vh + 0.08, 0]}>
-              <cylinderGeometry args={[0.05, 0.05, 0.16, 6]} />
-              <meshLambertMaterial color="#92400e" />
-            </mesh>
-            <mesh position={[0, vh + 0.28, 0]}>
-              <coneGeometry args={[0.22, 0.36, 6]} />
-              <meshLambertMaterial color="#166534" />
-            </mesh>
-          </>
-        )}
-
-        {/* City buildings */}
-        {isCity && (
-          <>
-            <mesh position={[0.16, vh + 0.16, 0.16]}>
-              <boxGeometry args={[0.24, 0.32, 0.24]} />
-              <meshLambertMaterial color={CITY_OWNER_COLOR[cityOwnerKey]} />
-            </mesh>
-            <mesh position={[-0.14, vh + 0.22, -0.14]}>
-              <boxGeometry args={[0.2, 0.44, 0.2]} />
-              <meshLambertMaterial color={CITY_OWNER_COLOR[cityOwnerKey]} />
-            </mesh>
-          </>
-        )}
-      </group>
-      {/* Capture progress bar */}
-      {city && city.captureProgress > 0 && (
-        <mesh position={[0, vh + 0.06, -0.43]}>
-          <boxGeometry args={[(city.captureProgress / 20) * 0.9, 0.04, 0.06]} />
-          <meshBasicMaterial color="#eab308" />
+      {(highlightColor || isHovered) && (
+        <mesh geometry={highlightFrame} rotation={[-Math.PI / 2, 0, 0]} position-y={0.078}>
+          <meshBasicMaterial color={isHovered ? '#ffffff' : highlightColor ?? '#ffffff'} />
         </mesh>
       )}
 
       {/* Highlight overlay */}
       {highlightColor && (
-        <mesh position={[0, vh + 0.015, 0]}>
+        <mesh position={[0, 0.045, 0]}>
           <boxGeometry args={[0.96, 0.03, 0.96]} />
           <meshLambertMaterial color={highlightColor} transparent opacity={0.65} />
         </mesh>
@@ -143,7 +113,7 @@ function Tile3D({ tile, isSelected, isMovement, isAttack, isHovered, cooling, mo
 
       {/* Hover overlay */}
       {isHovered && (
-        <mesh position={[0, vh + 0.03, 0]}>
+        <mesh position={[0, 0.06, 0]}>
           <boxGeometry args={[0.96, 0.03, 0.96]} />
           <meshLambertMaterial color="#ffffff" transparent opacity={0.28} />
         </mesh>
@@ -498,6 +468,7 @@ function GridScene({
             <Tile3D
               key={key}
               tile={tile}
+              grid={grid}
               isSelected={isSel}
               isMovement={moveSet.has(key)}
               isAttack={attackSet.has(key)}

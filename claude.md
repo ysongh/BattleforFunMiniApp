@@ -37,7 +37,7 @@ BattleforFunMiniApp is a turn-based strategy game inspired by Advance Wars, buil
   - **Close-range (distance ≤ 1.5 cells — Infantry, Tank, Chopper vs an adjacent target)**: flat straight-line shot, no arc, travels in ~247ms (55% of the base duration)
   - **Long-range (Artillery)**: tall parabolic arc (`arcHeight = 1.2 + dist * 0.35`), travels in the full 450ms. Impact flash and counter-attack timing scale with the actual travel time so hits stay in sync
 - **Sound Effects**: Synthesized audio via Tone.js for all combat events — attack, impact, destroy, counter-attack, move, select, capture, victory, defeat; mute toggle in the UI
-- **MapLibre Terrain Backdrop**: A real OpenStreetMap raster map renders behind the transparent R3F canvas. There are no terrain tile meshes — units and decorations (trees, buildings, mountain peaks) sit directly on the map surface. The map bearing and pitch sync in real-time with the 3D camera via an imperative `MapLibreBackdropHandle` ref. The R3F canvas uses `gl={{ alpha: true, premultipliedAlpha: false }}` + a `SceneClear` component (via `useThree`) to ensure true WebGL compositing transparency. `MapLibreBackdrop` uses a `ResizeObserver` to defer map initialization until the container has non-zero CSS dimensions.
+- **MapLibre Terrain Backdrop**: A real OpenStreetMap raster map renders behind the transparent R3F canvas. The open ground shows the street map through the spaces between the miniatures. Roads and water join across neighboring tiles. The map bearing and pitch sync in real-time with the 3D camera via an imperative `MapLibreBackdropHandle` ref. The R3F canvas uses `gl={{ alpha: true, premultipliedAlpha: false }}` + a `SceneClear` component (via `useThree`) to ensure true WebGL compositing transparency. `MapLibreBackdrop` uses a `ResizeObserver` to defer map initialization until the container has non-zero CSS dimensions.
 - **MapLibre Minimap**: A responsive MapLibre map shows terrain and live unit positions. It sits at the bottom left on narrow screens and the bottom right on larger screens. It renders at 112×112px on mobile and 144×144px on larger screens, derives its orientation/bounds from the active grid size, and uses a minimal offline style with no external tile server.
 
 ### AI Features
@@ -167,9 +167,9 @@ Game.tsx (state, logic)
 │   ├── SceneClear (useThree — sets gl.setClearColor(0,0,0,0) + scene.background=null)
 │   ├── GridScene (ambientLight, directionalLight, OrbitControls)
 │   │   ├── useFrame → computes bearing/pitch → calls mapBackdropRef.setCamera()
-│   │   ├── Tile3D × N² (one per grid cell, where N = GRID_SIZE — NO terrain mesh, units sit on the real map)
+│   │   ├── Tile3D × N² (one per grid cell, where N = GRID_SIZE)
 │   │   │   ├── Invisible ground hitbox
-│   │   │   ├── Terrain decoration (mountain peak / forest tree / city buildings)
+│   │   │   ├── Cached terrain mesh with click handling for raised scenery
 │   │   │   ├── Highlight overlay (blue/red/yellow transparent plane)
 │   │   │   ├── Hover overlay (white transparent plane on pointer-over)
 │   │   │   └── UnitPiece (team base, selection ring and clickable miniature)
@@ -184,16 +184,16 @@ Game.tsx (state, logic)
 
 ### Terrain Visual Config
 
-There are **no terrain tile meshes** — the real OSM map provides the visual ground. Terrain type is used only for movement costs (game logic) and decoration placement.
+`terrainModels.ts` creates stylized miniatures from each grid cell's terrain type. Tile coordinates determine the design and orientation. These buildings represent city tiles and do not trace individual OSM footprints. The renderer caches merged geometry by design, city ownership and neighboring terrain. Roads and water stay connected while tall scenery moves to a corner on occupied tiles and along active routes. A gold bar below the unit's health shows city capture progress.
 
 | Terrain | OSM Source | Decoration |
 |---------|-----------|------------|
-| Plain | Residential / uncategorised | — |
-| Road | `highway` tags (motorway→living_street) | — |
-| Forest | `natural=wood/grass`, `leisure=park/garden` | Trunk + cone crown |
-| Mountain | (random-gen only) | 4-sided peak cone |
-| City | `landuse=commercial/retail/industrial` | Two box buildings (tinted by owner) |
-| Water | `natural=water/wetland`, `waterway` | Semi-transparent flat blue plane |
+| Plain | Residential / uncategorised | Open map with occasional wildflowers |
+| Road | `highway` tags (motorway→living_street) | Connected asphalt, curbs, dashed lines and crossings |
+| Forest | `natural=wood/grass`, `leisure=park/garden` | Groves of tiered pines and broadleaf trees on raised turf |
+| Mountain | (random-gen only) | Snowcapped ridges, loose rocks and small pines |
+| City | `landuse=commercial/retail/industrial` | Shops, towers and industrial blocks with team trim and rooftop flags |
+| Water | `natural=water/wetland`, `waterway` | Faceted water, shallow edges, shoreline rocks and ripples |
 
 ### Unit 3D Models
 
@@ -257,7 +257,7 @@ The board container in `Game.tsx` uses CSS stacking: `MapLibreBackdrop` at `posi
 
 ### Click Handling & Hover Hitbox
 
-The tile’s invisible ground plane and the raised miniature mesh share the same click and hover handlers. Clicking the top of a unit selects its tile even if a different tile is visible behind it. The handler passes grid coordinates and the pointer’s screen position to `Game.tsx` for the action and factory menus.
+Each tile’s invisible ground plane, raised scenery and unit share the same click and hover handlers. Clicking the top of a unit selects its tile even if a different tile is visible behind it. The handler passes grid coordinates and the pointer’s screen position to `Game.tsx` for the action and factory menus.
 
 Health bars and cooldown timers share a pointer-transparent DOM overlay. `PositionGauges` projects each base into screen space every frame and moves its label to the side when another unit stands directly in front.
 
@@ -295,6 +295,8 @@ src/
 │   └── Lobby.tsx             # Pre-game lobby; AI difficulty picker, settings, chat, and LocationPicker
 ├── components/
 │   ├── GameBoard3D.tsx       # Transparent 3D canvas: units, decorations, highlights (r3f)
+│   ├── model.ts              # Shared builder for painted, merged Three.js geometry
+│   ├── terrainModels.ts      # Terrain variants, city ownership and connected road and water meshes
 │   ├── unitModels.ts         # Cached miniature and base geometry
 │   ├── UnitPiece.tsx         # Unit rendering, rotor animation and selection rings
 │   ├── MovementTrail.tsx     # Vehicle dust particles

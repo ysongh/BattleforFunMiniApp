@@ -2,13 +2,13 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { Player, UnitType } from '../types/game';
+import { Model, type XYZ } from './model';
 
 const paints = {
   Red: { body: '#ff3347', trim: '#ff7160', shade: '#aa1339' },
   Blue: { body: '#2584ff', trim: '#53c3ff', shade: '#1242af' },
 };
 type Paint = (typeof paints)[Player];
-type XYZ = [number, number, number];
 
 const rubber = '#131b2e';
 const graphite = '#2b384e';
@@ -18,41 +18,6 @@ const gold = '#ffb629';
 const glass = '#38e6ff';
 const axle: XYZ = [Math.PI / 2, 0, 0];
 const horizontal: XYZ = [0, 0, -Math.PI / 2];
-
-// Bake the small parts and their paint into one draw call per miniature.
-// The rotor stays separate so it can spin independently.
-class Model {
-  private parts: THREE.BufferGeometry[] = [];
-
-  add(shape: THREE.BufferGeometry, color: string, at: XYZ, rotation?: XYZ) {
-    const part = shape.index ? shape.toNonIndexed() : shape;
-    if (rotation) part.applyMatrix4(new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(...rotation)));
-    part.translate(...at);
-    const rgb = new THREE.Color(color);
-    const count = part.getAttribute('position').count;
-    const colors = new THREE.BufferAttribute(new Float32Array(count * 3), 3);
-    for (let i = 0; i < count; i++) colors.setXYZ(i, rgb.r, rgb.g, rgb.b);
-    part.setAttribute('color', colors);
-    this.parts.push(part);
-  }
-
-  box(color: string, at: XYZ, size: XYZ, bevel = 0, rotation?: XYZ) {
-    const shape = bevel ? new RoundedBoxGeometry(...size, 1, bevel) : new THREE.BoxGeometry(...size);
-    this.add(shape, color, at, rotation);
-  }
-
-  drum(color: string, at: XYZ, radius: number, depth: number, rotation?: XYZ, top = radius) {
-    this.add(new THREE.CylinderGeometry(top, radius, depth, 16), color, at, rotation);
-  }
-
-  oval(color: string, at: XYZ, radii: XYZ) {
-    this.add(new THREE.SphereGeometry(1, 16, 12).scale(...radii), color, at);
-  }
-
-  build() {
-    return mergeGeometries(this.parts);
-  }
-}
 
 function leg(m: Model, paint: Paint, s: number) {
   m.box(rubber, [s * 0.102, 0.06, s * 0.05 + 0.025], [0.155, 0.12, 0.2], 0.035);

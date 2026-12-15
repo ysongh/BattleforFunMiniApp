@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 import maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { type ActiveMoves, sampleMove } from '../lib/movement';
-import type { Tile, TerrainType } from '../types/game';
+import type { City, Tile, TerrainType } from '../types/game';
 
 // ── Coordinate mapping ────────────────────────────────────────────────────
 // Each grid cell occupies TILE_DEG × TILE_DEG degrees of fake lat/lng space.
@@ -29,12 +29,15 @@ const TERRAIN_FILL: Record<TerrainType, string> = {
 
 // ── GeoJSON builders ──────────────────────────────────────────────────────
 
-function buildTileCollection(grid: Tile[][]): GeoJSON.FeatureCollection<GeoJSON.Polygon, { color: string }> {
-  const features: GeoJSON.Feature<GeoJSON.Polygon, { color: string }>[] = [];
+type TileStyle = { color: string; factory: boolean };
+
+function buildTileCollection(grid: Tile[][]): GeoJSON.FeatureCollection<GeoJSON.Polygon, TileStyle> {
+  const features: GeoJSON.Feature<GeoJSON.Polygon, TileStyle>[] = [];
   const gridSize = grid.length;
   for (let y = 0; y < grid.length; y++) {
     for (let x = 0; x < (grid[y]?.length ?? 0); x++) {
-      const tile = grid[y][x];
+      const { terrain } = grid[y][x];
+      const owner = terrain.isCity && (terrain as City).owner;
       const [cx, cy] = gridToLngLat(x, y, gridSize);
       features.push({
         type: 'Feature',
@@ -48,7 +51,10 @@ function buildTileCollection(grid: Tile[][]): GeoJSON.FeatureCollection<GeoJSON.
             [cx - HALF, cy - HALF],
           ]],
         },
-        properties: { color: TERRAIN_FILL[tile.terrain.type] },
+        properties: {
+          color: owner === 'Red' ? '#ef254c' : owner === 'Blue' ? '#2455d6' : TERRAIN_FILL[terrain.type],
+          factory: !!owner,
+        },
       });
     }
   }
@@ -155,6 +161,14 @@ export default function MinimapOverlay({ grid, moves }: MinimapOverlayProps) {
         source: 'tiles',
         paint: { 'line-color': '#00000040', 'line-width': 0.5 },
       });
+      // Outlined team squares distinguish factories from neutral cities and round unit markers.
+      map.addLayer({
+        id: 'factory-outline',
+        type: 'line',
+        source: 'tiles',
+        filter: ['==', ['get', 'factory'], true],
+        paint: { 'line-color': '#ffffff', 'line-width': 1.5 },
+      });
 
       // Unit dots
       map.addSource('units', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
@@ -218,15 +232,12 @@ export default function MinimapOverlay({ grid, moves }: MinimapOverlayProps) {
       className="absolute bottom-3 left-3 sm:left-auto sm:right-3 z-10 overflow-hidden rounded-xl border border-white/20 bg-slate-950 shadow-[0_14px_36px_rgba(0,0,0,0.35)]"
       aria-label="North-up tactical minimap"
     >
-      {/* MapLibre canvas */}
+      {/* Keep the starting factories visible along the top edge. */}
+      <div className="flex h-5 select-none items-center justify-between px-2 text-[8px] font-black text-white">
+        <span className="tracking-[0.12em]">TACTICAL MAP</span>
+        <span className="text-cyan-200">▲ N</span>
+      </div>
       <div ref={containerRef} className="h-28 w-28 sm:h-36 sm:w-36" />
-      {/* Label */}
-      <span className="pointer-events-none absolute left-1.5 top-1.5 select-none rounded-md border border-white/10 bg-slate-950/75 px-1.5 py-1 text-[8px] font-black tracking-[0.12em] text-white backdrop-blur">
-        TACTICAL MAP
-      </span>
-      <span className="pointer-events-none absolute right-1.5 top-1.5 grid h-5 w-5 select-none place-items-center rounded-full border border-white/20 bg-slate-950/75 text-[8px] font-black text-cyan-200 backdrop-blur">
-        N
-      </span>
     </div>
   );
 }

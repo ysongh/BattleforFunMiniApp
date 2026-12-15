@@ -1067,7 +1067,7 @@ const Game = () => {
                 'Move on blue tiles. Tap a red target to attack.',
                 'Artillery can move or attack once per cooldown.',
                 'Use a Support Truck to heal a green-marked ally.',
-                'Capture cities and produce reinforcements.',
+                'Capture cities. Tap an empty red factory to build units.',
               ].map((instruction, index) => (
                 <li key={instruction} className="flex gap-2.5 text-[10px] leading-4 text-slate-400">
                   <span className="grid h-5 w-5 shrink-0 place-items-center rounded-md bg-slate-800 text-[9px] font-black text-cyan-300">{index + 1}</span>

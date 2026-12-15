@@ -200,7 +200,7 @@ Game.tsx (state, logic)
 | Road | `highway` tags (motorway→living_street) | Connected asphalt, curbs, dashed lines and crossings |
 | Forest | `natural=wood/grass`, `leisure=park/garden` | Groves of tiered pines and broadleaf trees on raised turf |
 | Mountain | (random-gen only) | Snowcapped ridges, loose rocks and small pines |
-| City | `landuse=commercial/retail/industrial` | Shops, towers and industrial blocks with team trim and rooftop flags |
+| City | `landuse=commercial/retail/industrial` | Neutral cities have terracotta roofs, shops and trees. Owned cities become factories with striped stacks, a loading bay, a rooftop gear and a team flag. |
 | Water | `natural=water/wetland`, `waterway` | Faceted water, shallow edges, shoreline rocks and ripples |
 
 ### Unit 3D Models
@@ -355,7 +355,7 @@ npm run dev
 3. Tap a red-marked enemy or its health badge to attack. The targets refresh as units move.
 4. With a Support Truck, tap a green-marked ally or its heart badge to heal. You can move beside the ally first.
 5. Moving Artillery starts cooldown immediately. If a follow-up is available, attack, heal, capture with eligible Infantry or choose Wait to finish the action.
-6. **Factory**: Click an owned empty city to open the unit production menu
+6. Tap an empty red factory to produce units. On the minimap, white outlines mark team-colored factory squares and yellow tiles mark neutral cities.
 
 ### Camera Navigation
 

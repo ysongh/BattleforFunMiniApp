@@ -77,7 +77,7 @@ const chalk = '#fff2d7';
 const slate = '#3a4b60';
 const glass = '#25516a';
 
-function tower(m: Model, x: number, z: number, levels: number, wall: string, trim: string, hipRoof = false) {
+function tower(m: Model, x: number, z: number, levels: number, wall: string, hipRoof = false) {
   const h = levels * 0.133;
   const roof = h + 0.057;
   m.box(wall, [x, 0.057 + h / 2, z], [0.308, h, 0.324]);
@@ -89,10 +89,9 @@ function tower(m: Model, x: number, z: number, levels: number, wall: string, tri
     m.box(wall, [x + dx, roof - h / 2, z], [0.033, h, 0.346]);
   }
   m.box(wall, [x, roof - h / 2, z], [0.328, h, 0.036]);
-  m.box(trim, [x, roof, z], [0.354, 0.042, 0.37]);
+  m.box(chalk, [x, roof, z], [0.354, 0.042, 0.37]);
   if (hipRoof) {
-    m.add(new THREE.ConeGeometry(0.26, 0.156, 4), '#d47545', [x, roof + 0.095, z], [0, Math.PI / 4, 0]);
-    m.box('#8c523d', [x + 0.102, roof + 0.08, z - 0.072], [0.048, 0.125, 0.054]);
+    m.add(new THREE.ConeGeometry(0.264, 0.176, 4), '#de6c3c', [x, roof + 0.107, z], [0, Math.PI / 4, 0]);
     return;
   }
   m.box(slate, [x, roof + 0.025, z], [0.299, 0.022, 0.313]);
@@ -101,16 +100,15 @@ function tower(m: Model, x: number, z: number, levels: number, wall: string, tri
   m.box('#91a7b4', [x - 0.076, roof + 0.052, z + 0.084], [0.066, 0.034, 0.087]);
 }
 
-function city(m: Model, variant: number, owner: Player | null) {
-  const trim = owner === 'Red' ? '#ff3347' : owner === 'Blue' ? '#2684ff' : '#e79e35';
+function city(m: Model, variant: number) {
   m.box(slate, [0, 0.017, 0], [0.855, 0.034, 0.826], 0.016);
-  m.box(owner ? trim : '#c3b59d', [0, 0.043, 0], [0.842, 0.029, 0.815], 0.012);
+  m.box('#c3b59d', [0, 0.043, 0], [0.842, 0.029, 0.815], 0.012);
   m.box('#dbd7c5', [0, 0.059, 0], [0.772, 0.013, 0.746]);
 
   const towerX = variant === 1 ? 0.186 : -0.186;
   const floors = variant === 2 ? 3 : 4;
-  tower(m, towerX, -0.15, floors, variant === 1 ? '#df9d77' : chalk, owner ? trim : chalk);
-  tower(m, -towerX, 0.102, variant === 1 ? 3 : 2, variant === 0 ? '#e7ab7a' : '#b5d2d7', chalk, variant === 0);
+  tower(m, towerX, -0.15, floors, variant === 1 ? '#df9d77' : chalk);
+  tower(m, -towerX, 0.102, variant === 1 ? 3 : 2, variant === 0 ? '#e7ab7a' : '#b5d2d7', true);
 
   // Street-level entrance with a striped awning.
   m.box('#d18756', [towerX, 0.16, 0.144], [0.304, 0.196, 0.218]);
@@ -118,37 +116,76 @@ function city(m: Model, variant: number, owner: Player | null) {
   m.box(chalk, [towerX, 0.131, 0.271], [0.018, 0.134, 0.013]);
   m.box(slate, [towerX, 0.263, 0.138], [0.319, 0.029, 0.246]);
   for (let i = -2; i <= 2; i++) {
-    m.box(i % 2 ? chalk : trim, [towerX + i * 0.064, 0.226, 0.281], [0.064, 0.039, 0.105], 0, [0.27, 0, 0]);
+    m.box(i % 2 ? chalk : '#f4a524', [towerX + i * 0.064, 0.226, 0.281], [0.064, 0.039, 0.105], 0, [0.27, 0, 0]);
   }
   broadleaf(m, -towerX * 1.31, 0.307, 0.23);
-  if (variant === 2) {
-    // A pair of striped chimney stacks on the industrial block.
-    for (const x of [-towerX - 0.072, -towerX + 0.072]) {
-      m.drum('#b86346', [x, 0.285, -0.205], 0.065, 0.46, undefined, 0.046);
-      m.drum(chalk, [x, 0.433, -0.205], 0.053, 0.05);
-      m.drum(slate, [x, 0.516, -0.205], 0.056, 0.039);
+  broadleaf(m, -towerX, -0.218, variant === 2 ? 0.44 : 0.32);
+}
+
+function factory(m: Model, owner: Player) {
+  const team = owner === 'Red' ? '#f62941' : '#187aff';
+  const steel = '#70879e';
+  const charcoal = '#202c40';
+  const yellow = '#ffbe26';
+
+  // Concrete apron, production hall and a recessed loading door.
+  m.box(charcoal, [0, 0.022, 0], [0.86, 0.044, 0.83], 0.016);
+  m.box(team, [0, 0.058, 0], [0.85, 0.04, 0.82], 0.012);
+  m.box(steel, [0, 0.078, 0], [0.776, 0.012, 0.746]);
+  m.box(slate, [0, 0.205, -0.035], [0.71, 0.25, 0.604]);
+  m.box(charcoal, [0, 0.201, 0.271], [0.414, 0.236, 0.03]);
+  for (let i = 0; i < 4; i++) {
+    m.box(steel, [0, 0.119 + i * 0.046, 0.287], [0.33, 0.036, 0.014]);
+  }
+  for (const side of [-1, 1]) {
+    m.box(yellow, [side * 0.19, 0.194, 0.294], [0.045, 0.22, 0.034]);
+    for (const y of [0.14, 0.221]) {
+      m.box(charcoal, [side * 0.19, y, 0.312], [0.049, 0.032, 0.006], 0, [0, 0, side * 0.43]);
     }
-  } else if (variant === 1) {
-    // A timber water tower between the two apartment buildings.
-    for (const dx of [-0.06, 0.06]) {
-      m.box(slate, [-towerX + dx, 0.193, -0.208], [0.034, 0.268, 0.036]);
+    m.box(yellow, [side * 0.19, 0.087, 0.342], [0.036, 0.006, 0.074]);
+    m.box(team, [side * 0.285, 0.206, 0.271], [0.13, 0.245, 0.03]);
+    m.box('#68d3e9', [side * 0.356, 0.239, -0.035], [0.012, 0.083, 0.544]);
+    for (const z of [-0.305, -0.128, 0.049, 0.226]) {
+      m.box(charcoal, [side * 0.358, 0.205, z], [0.032, 0.252, 0.031]);
     }
-    m.drum('#c78247', [-towerX, 0.391, -0.208], 0.115, 0.19);
-    for (const y of [0.32, 0.456]) m.drum(slate, [-towerX, y, -0.208], 0.12, 0.021);
-    m.add(new THREE.ConeGeometry(0.144, 0.097, 10), '#4f7386', [-towerX, 0.53, -0.208]);
-  } else {
-    broadleaf(m, -towerX, -0.203, 0.32);
   }
 
-  if (owner) {
-    const y = floors * 0.133 + 0.086;
-    const pole = towerX * 0.66;
-    const direction = -Math.sign(pole);
-    m.drum(slate, [pole, y + 0.143, -0.106], 0.019, 0.306);
-    m.box(trim, [pole + direction * 0.14, y + 0.213, -0.106], [0.28, 0.163, 0.032], 0, [-0.36, 0, 0]);
-    m.box(chalk, [pole + direction * 0.05, y + 0.213, -0.106], [0.031, 0.165, 0.036], 0, [-0.36, 0, 0]);
-    facet(m, '#ffc34f', [pole, y + 0.312, -0.106], [0.031, 0.031, 0.031]);
+  // Striped stacks stand clear of the roof, even when the tile is occupied.
+  for (const [x, top] of [[-0.257, 0.838], [-0.068, 0.704]]) {
+    m.drum(charcoal, [x, 0.354, -0.235], 0.094, 0.078);
+    m.drum(steel, [x, (top + 0.352) / 2, -0.235], 0.084, top - 0.352, undefined, 0.061);
+    for (let i = 0; i < 4; i++) {
+      m.drum(i % 2 ? team : chalk, [x, top - 0.068 - i * 0.07, -0.235], 0.072 + i * 0.003, 0.07);
+    }
+    m.drum(charcoal, [x, top - 0.017, -0.235], 0.083, 0.036);
+    m.drum('#0b1121', [x, top + 0.003, -0.235], 0.055, 0.006);
   }
+
+  // Sawtooth skylights on one roof, a large gear visible from above on the other.
+  m.box(charcoal, [0, 0.335, 0.067], [0.75, 0.042, 0.444]);
+  const profile = new THREE.Shape();
+  profile.moveTo(0, 0);
+  profile.lineTo(0.18, 0);
+  profile.lineTo(0.18, 0.087);
+  profile.closePath();
+  for (const z of [-0.145, 0.066]) {
+    const skylight = new THREE.ExtrudeGeometry(profile, { depth: 0.33, bevelEnabled: false });
+    m.add(skylight, steel, [-0.043, 0.351, z], [0, -Math.PI / 2, 0]);
+    m.box('#66ceed', [-0.208, 0.399, z + 0.183], [0.289, 0.072, 0.014]);
+    m.box('#bbced9', [-0.208, 0.407, z + 0.09], [0.342, 0.029, 0.217], 0, [-0.43, 0, 0]);
+  }
+  m.box(team, [0.167, 0.387, 0.067], [0.422, 0.088, 0.444], 0.017);
+  m.add(new THREE.RingGeometry(0.054, 0.13, 32), '#ffffff', [0.167, 0.433, 0.067], [-Math.PI / 2, 0, 0]);
+  for (let i = 0; i < 8; i++) {
+    const a = i * Math.PI / 4;
+    const tooth = new THREE.PlaneGeometry(0.066, 0.063).rotateX(-Math.PI / 2);
+    m.add(tooth, '#ffffff', [0.167 + Math.cos(a) * 0.143, 0.433, 0.067 + Math.sin(a) * 0.143], [0, -a, 0]);
+  }
+
+  m.drum(charcoal, [0.074, 0.59, -0.239], 0.019, 0.538);
+  m.box(team, [0.226, 0.743, -0.239], [0.304, 0.19, 0.03], 0, [-0.36, 0, 0]);
+  m.box(chalk, [0.124, 0.743, -0.239], [0.031, 0.192, 0.036], 0, [-0.36, 0, 0]);
+  facet(m, yellow, [0.074, 0.861, -0.239], [0.032, 0.032, 0.032]);
 }
 
 // Clockwise from +Z. Adjacent cells use the same endpoints at their shared edge.
@@ -259,14 +296,17 @@ export function terrainGeometry(tile: Tile, grid: Tile[][]) {
     ? connections(tile, grid)
     : ((x * 23 + z * 17 + (x ^ (z * 7)) * 13) % 31) % 3;
   if (type === 'Plain' && variant !== 0) return null;
-  const key = `${type}:${variant}:${owner}`;
+  const key = owner ? `Factory:${owner}` : `${type}:${variant}`;
   let geometry = cache.get(key);
   if (!geometry) {
     const m = new Model();
     switch (type) {
       case 'Forest': forest(m, variant); break;
       case 'Mountain': mountain(m, variant); break;
-      case 'City': city(m, variant, owner); break;
+      case 'City':
+        if (owner) factory(m, owner);
+        else city(m, variant);
+        break;
       case 'Water': water(m, variant); break;
       case 'Road': road(m, variant); break;
       case 'Plain': wildflowers(m, -0.298, -0.308); break;

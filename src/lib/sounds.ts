@@ -102,6 +102,20 @@ export async function playMove(muted = false) {
   setTimeout(() => synth.dispose(), 400);
 }
 
+export async function playHeal(muted = false) {
+  if (muted) return;
+  await ensureStarted();
+  const synth = new Tone.Synth({
+    volume: -16,
+    oscillator: { type: 'sine' },
+    envelope: { attack: 0.01, decay: 0.16, sustain: 0.1, release: 0.2 },
+  }).toDestination();
+  const now = Tone.now();
+  synth.triggerAttackRelease('E5', '16n', now);
+  synth.triggerAttackRelease('B5', '8n', now + 0.12);
+  setTimeout(() => synth.dispose(), 800);
+}
+
 export async function playCaptured(muted = false) {
   if (muted) return;
   await ensureStarted();

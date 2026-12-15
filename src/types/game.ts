@@ -1,4 +1,5 @@
-export type UnitType = 'Infantry' | 'Tank' | 'Artillery' | 'Chopper';
+export type UnitType = 'Infantry' | 'Tank' | 'Artillery' | 'Chopper' | 'Support Truck';
+export type TargetAction = 'attack' | 'heal';
 export type TerrainType = 'Plain' | 'Mountain' | 'Forest' | 'City' | 'Road' | 'Water';
 export type Player = 'Red' | 'Blue';
 

@@ -11,12 +11,15 @@ export const COOLDOWN_DURATION = 10000; // 10 seconds
 export const AP_REGEN_INTERVAL = 10000; // 1 AP every 10 seconds
 export const AI_ACTION_INTERVAL = 3000; // AI tries to act every 3 seconds
 export const MAX_AP = 10;
+export const HEAL_AMOUNT = 25;
+export const HEAL_RANGE = 1;
 
 export const UNIT_COSTS: Record<UnitType, number> = {
   Infantry: 100,
   Tank: 300,
   Artillery: 250,
   Chopper: 400,
+  'Support Truck': 200,
 };
 
 export const UNIT_TYPES: Record<UnitType, Omit<Unit, 'id' | 'position' | 'player'>> = {
@@ -43,6 +46,14 @@ export const UNIT_TYPES: Record<UnitType, Omit<Unit, 'id' | 'position' | 'player
     defense: 5,
     moveRange: 3,
     attackRange: 3,
+  },
+  'Support Truck': {
+    type: 'Support Truck',
+    health: 100,
+    attack: 0,
+    defense: 10,
+    moveRange: 4,
+    attackRange: 0,
   },
   Chopper: {
     type: 'Chopper',

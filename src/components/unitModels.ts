@@ -156,6 +156,77 @@ function artillery(paint: Paint, moving: boolean) {
   return m.build();
 }
 
+export const truckAxles = [-0.242, 0.253];
+export const truckWheelRadius = 0.135;
+
+function truckWheels(m: Model, x: number) {
+  const y = truckWheelRadius;
+  for (const s of [-1, 1]) {
+    m.drum(rubber, [x, y, s * 0.216], y, 0.124, axle);
+    m.drum(steel, [x, y, s * 0.281], 0.083, 0.016, axle);
+    m.drum(graphite, [x, y, s * 0.292], 0.057, 0.012, axle);
+    m.box(gold, [x, y, s * 0.3], [0.078, 0.024, 0.009]);
+    for (let i = 0; i < 12; i++) {
+      const a = i * Math.PI / 6;
+      m.box(graphite, [x + 0.131 * Math.cos(a), y + 0.131 * Math.sin(a), s * 0.216],
+        [0.014, 0.033, 0.125], 0, [0, 0, a]);
+    }
+  }
+}
+
+function supportTruck(paint: Paint, moving: boolean) {
+  const m = new Model();
+  if (!moving) for (const x of truckAxles) truckWheels(m, x);
+  m.box(graphite, [0, 0.163, 0], [0.789, 0.123, 0.362], 0.035);
+  m.box(paint.shade, [0, 0.237, 0], [0.784, 0.111, 0.432], 0.03);
+
+  // Cab, wraparound glass, visor, amber beacon and bumper.
+  m.box(paint.body, [0.231, 0.31, 0], [0.33, 0.159, 0.442], 0.04);
+  m.box('#152f50', [0.213, 0.43, 0], [0.309, 0.169, 0.424], 0.048);
+  m.box('#38d9ef', [0.35, 0.437, 0], [0.05, 0.104, 0.362], 0.019, [0, 0, 0.16]);
+  m.box(paint.body, [0.203, 0.515, 0], [0.316, 0.056, 0.456], 0.024);
+  m.box(steel, [0.181, 0.55, 0], [0.077, 0.025, 0.239], 0.009);
+  m.box(gold, [0.181, 0.576, 0], [0.067, 0.045, 0.198], 0.019);
+  m.box(rubber, [0.394, 0.298, 0], [0.028, 0.103, 0.205], 0.011);
+  for (const y of [0.277, 0.314]) m.box(steel, [0.408, y, 0], [0.01, 0.014, 0.166]);
+  m.box(graphite, [0.399, 0.197, 0], [0.062, 0.07, 0.47], 0.02);
+
+  // Utility box with a high-contrast roof emblem and matching side panels.
+  m.box(paint.body, [-0.183, 0.406, 0], [0.436, 0.334, 0.48], 0.036);
+  m.box(white, [-0.183, 0.578, 0], [0.414, 0.035, 0.46], 0.017);
+  const green = '#009856';
+  const wrench = new THREE.Shape();
+  wrench.moveTo(-0.034, -0.089);
+  wrench.lineTo(-0.034, 0.039);
+  wrench.absarc(0, 0.127, 0.095, -1.94, -4.24, true);
+  wrench.lineTo(-0.04, 0.112);
+  wrench.lineTo(0, 0.092);
+  wrench.lineTo(0.04, 0.112);
+  wrench.absarc(0, 0.127, 0.095, 1.10, -1.20, true);
+  wrench.lineTo(0.034, -0.089);
+  wrench.absarc(0, -0.143, 0.064, 1.01, -4.15, true);
+  wrench.closePath();
+  const hole = new THREE.Path();
+  hole.absarc(0, -0.143, 0.026, 0, 2 * Math.PI);
+  wrench.holes.push(hole);
+  const emblem = new THREE.ExtrudeGeometry(wrench, { depth: 0.008, bevelEnabled: false, curveSegments: 8 });
+  m.add(emblem.rotateZ(-0.65).rotateX(-Math.PI / 2), green, [-0.183, 0.595, 0]);
+  for (const s of [-1, 1]) {
+    m.box('#29b8dc', [0.22, 0.444, s * 0.209], [0.178, 0.087, 0.017], 0.008);
+    m.box(paint.trim, [0.121, 0.433, s * 0.21], [0.025, 0.132, 0.026]);
+    m.box('#fff09e', [0.396, 0.314, s * 0.151], [0.027, 0.058, 0.079], 0.011);
+    m.box(white, [-0.18, 0.425, s * 0.24], [0.361, 0.148, 0.018], 0.009);
+    m.box(green, [-0.18, 0.425, s * 0.253], [0.118, 0.043, 0.012]);
+    m.box(green, [-0.18, 0.425, s * 0.253], [0.043, 0.119, 0.012]);
+    m.box('#ffd780', [-0.402, 0.31, s * 0.189], [0.017, 0.07, 0.05]);
+  }
+  return m.build();
+}
+
+const truckAxle = new Model();
+truckWheels(truckAxle, 0);
+export const truckWheelGeometry = truckAxle.build().translate(0, -truckWheelRadius, 0);
+
 function chopper(paint: Paint) {
   const m = new Model();
   m.box(paint.shade, [-0.253, 0.425, 0], [0.437, 0.076, 0.085], 0.021, [0, 0, -0.19]);
@@ -194,7 +265,7 @@ function rotor() {
   return m.build();
 }
 
-const builders = { Infantry: infantry, Tank: tank, Artillery: artillery, Chopper: chopper };
+const builders = { Infantry: infantry, Tank: tank, Artillery: artillery, Chopper: chopper, 'Support Truck': supportTruck };
 const geometries = new Map<string, THREE.BufferGeometry>();
 
 // Stationary miniatures keep a single mesh. Only moving pieces have joints.

@@ -1,9 +1,10 @@
-import { IconTarget } from '@tabler/icons-react';
+import { IconHeartPlus, IconTarget } from '@tabler/icons-react';
 import { useFrame } from '@react-three/fiber';
-import type { RefObject } from 'react';
+import { type RefObject, useEffect, useRef, useState } from 'react';
 import { Vector3 } from 'three';
 import { type ActiveMoves, sampleMove } from '../lib/movement';
-import type { City, Tile, Unit } from '../types/game';
+import { healAmount } from '../lib/support';
+import type { City, TargetAction, Tile, Unit } from '../types/game';
 
 export type GaugeAnchors = Map<HTMLDivElement, [number, number]>;
 
@@ -11,7 +12,7 @@ interface GaugeProps {
   anchors: RefObject<GaugeAnchors>;
   grid: Tile[][];
   selectedUnit: Unit | null;
-  attackRange: [number, number][];
+  targets: ReadonlyMap<string, TargetAction>;
   onTileClick: (x: number, y: number, screenX: number, screenY: number) => void;
   hoveredTile: string | null;
   cooldowns: Record<string, number>;
@@ -19,9 +20,23 @@ interface GaugeProps {
   now: number;
 }
 
+function HealthGain({ health }: { health: number }) {
+  const previous = useRef(health);
+  const [gain, setGain] = useState(0);
+  useEffect(() => {
+    const diff = health - previous.current;
+    previous.current = health;
+    setGain(Math.max(0, diff));
+    if (diff <= 0) return;
+    const timer = window.setTimeout(() => setGain(0), 1350);
+    return () => window.clearTimeout(timer);
+  }, [health]);
+  return gain > 0 ? <span className="health-gain">+{gain} HP</span> : null;
+}
+
 // Keep every label in the same React tree as the rest of the HUD.
 export function UnitGauges({
-  anchors, grid, selectedUnit, attackRange, onTileClick, hoveredTile, cooldowns, now, moves,
+  anchors, grid, selectedUnit, targets, onTileClick, hoveredTile, cooldowns, now, moves,
 }: GaugeProps) {
   return grid.flatMap(row => row.map(({ unit, position, terrain }) => {
     const capture = terrain.isCity ? (terrain as City).captureProgress : 0;
@@ -30,8 +45,12 @@ export function UnitGauges({
     const color = health > 55 ? '#52f6b0' : health > 25 ? '#ffc457' : '#ff556b';
     const seconds = unit ? Math.ceil(((cooldowns[unit.id] ?? 0) - now) / 1000) : 0;
     const [x, y] = position;
-    const target = unit && attackRange.some(([tx, ty]) => tx === x && ty === y);
-    const inspect = unit && !target && !moves?.[unit.id] && (selectedUnit?.id === unit.id || hoveredTile === position.join(','));
+    const target = unit && targets.get(position.join(','));
+    const healing = target === 'heal';
+    const gain = unit && healing ? healAmount(unit) : 0;
+    // Keep the truck's gauge compact between adjacent heal buttons.
+    const choosingHeal = unit?.type === 'Support Truck' && selectedUnit?.id === unit.id && targets.size > 0;
+    const inspect = unit && !target && !choosingHeal && !moves?.[unit.id] && (selectedUnit?.id === unit.id || hoveredTile === position.join(','));
     return (
       <div
         key={unit?.id ?? position.join(',')}
@@ -42,20 +61,21 @@ export function UnitGauges({
         }}
         className="unit-gauge"
         data-inspect={inspect || undefined}
-        data-target={target || undefined}
+        data-target={target ?? undefined}
         aria-label={unit ? `${unit.player} ${unit.type}, ${health} HP${seconds > 0 ? `, ${seconds}s cooldown` : ''}` : 'City'}
       >
         {target && (
           <button
             type="button"
             className="target-badge"
-            aria-label={`Attack ${unit.type} at ${x + 1}, ${y + 1}, ${health} HP`}
+            aria-label={`${healing ? 'Heal' : 'Attack'} ${unit.type} at ${x + 1}, ${y + 1}, ${health} HP${healing ? `, restore ${gain} HP` : ''}`}
             onClick={event => onTileClick(x, y, event.clientX, event.clientY)}
           >
-            <IconTarget size={10} stroke={3} aria-hidden="true" />
-            {health}
+            {healing ? <IconHeartPlus size={12} stroke={3} aria-hidden="true" /> : <IconTarget size={10} stroke={3} aria-hidden="true" />}
+            {healing ? `+${gain}` : health}
           </button>
         )}
+        {unit && <HealthGain health={health} />}
         {inspect && <span>{health} HP</span>}
         {unit && seconds > 0 && !moves?.[unit.id] && <span className="unit-cooldown">{seconds}s</span>}
         {unit && (

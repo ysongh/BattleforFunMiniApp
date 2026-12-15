@@ -236,3 +236,41 @@ button,
   grid-column: 1 / -1;
   width: 100%;
 }
+
+.unit-gauge[data-target="heal"] {
+  background: #006745;
+  box-shadow: 0 0 0 1.5px #fff, 0 2px 6px #003f3399;
+}
+
+.unit-gauge[data-target="heal"] .target-badge {
+  cursor: pointer;
+}
+
+.unit-gauge[data-target="heal"]:is(:hover, :focus-within) {
+  background: #00865b;
+  box-shadow: 0 0 0 2px #fff, 0 0 0 4px #00dc80;
+}
+
+.health-gain {
+  position: absolute;
+  bottom: 100%;
+  left: 50%;
+  width: max-content;
+  padding: 3px 6px;
+  border-radius: 6px;
+  color: #003224;
+  background: #63ffc1;
+  box-shadow: 0 2px 6px #002d2577;
+  transform: translate(-50%, -24px);
+  animation: health-gain 1.35s ease-out forwards;
+}
+
+@keyframes health-gain {
+  from { transform: translate(-50%, -10px); }
+  70% { opacity: 1; }
+  to { transform: translate(-50%, -38px); opacity: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .health-gain { animation: none; }
+}

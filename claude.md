@@ -25,10 +25,10 @@ BattleforFunMiniApp is a turn-based strategy game inspired by Advance Wars, buil
 - **Real-World Map Battlefield**: Units move directly on a live OpenStreetMap street map at the lobby-selected location. The game grid (10×10, 15×15, or 20×20 — picked in the lobby) is aligned to real geographic coordinates at 15 m per cell, so unit footprints roughly match real street/road width. Total battlefield area scales with grid size: 150 m / 225 m / 300 m on a side. Terrain type (Road, Forest, City, etc.) is fetched from the Overpass API and cached in localStorage (keyed by lat/lng/cellMeters/gridSize so different sizes get separate caches).
 - **Selectable Map Size**: The lobby's Game Settings panel offers a 10×10 / 15×15 / 20×20 picker. The chosen size is passed to `Game.tsx` via router state (`location.state.mapSize`), which calls `setGridSize()` on the constants module before generating the grid — `GRID_SIZE` is a mutable `let` binding so all downstream modules (grid.ts, ai.ts, combat.ts, realMap.ts) see the new value automatically. Camera target, distance limits, and MapLibre initial zoom in `GameBoard3D`/`Game.tsx` scale with grid size so larger boards fit the viewport.
 - **Lobby Location Picker**: Before starting, the host picks where to fight on an interactive MapLibre world map (`LocationPicker`). Click anywhere on the map or drag the red marker to choose any point on Earth; 6 preset cities (NYC, Paris, London, Tokyo, Rome, San Francisco) are available as quick picks. The chosen `[lng, lat]` is passed to `Game.tsx` via React Router navigation state (`location.state.battleLocation`).
-- **Multiple Unit Types**: Infantry, Tanks, Artillery, Chopper — each with distinct 3D shapes and stats. Choppers fly over every terrain (movement cost = 1 everywhere, including Water/Mountain).
+- **Multiple Unit Types**: Infantry, Tanks, Artillery, Choppers and Support Trucks, each with distinct 3D shapes and stats. Choppers fly over every terrain (movement cost = 1 everywhere, including Water/Mountain).
 - Each miniature has a health bar at its base. Hover over a unit or select it to see exact HP. A countdown appears while the unit is recharging. The Unit intel panel shows the selected unit’s stats.
-- Both sides travel along terrain-aware routes. Infantry walk, tanks and artillery roll with dust trails, and choppers lift and bank. The base, health bar and minimap marker follow the same path.
-- Blue tiles mark movement options. A gold ring marks the selected unit. Attackable enemies have red rings and clickable red health badges.
+- Both sides travel along terrain-aware routes. Infantry walk, tanks, artillery and trucks roll with dust trails, and choppers lift and bank. The base, health bar and minimap marker follow the same path.
+- Blue tiles mark movement options. A gold ring marks the selected unit. Attackable enemies have red rings and clickable red health badges. When a Support Truck is selected, injured allies in range have green rings and heart badges showing the HP they will recover.
 - **Hover Highlight**: Mousing over any tile shows a white semi-transparent overlay
 - **City Capture & Funds**: Infantry can capture neutral/enemy cities; capturing awards $1000
 - **Counter-Attack System**: Close-range enemies (Infantry, Tank) retaliate when attacked; damage uses the same formula as a normal attack. Counter-attacks apply symmetrically — both when the player attacks AI units and when the AI attacks player units
@@ -36,7 +36,7 @@ BattleforFunMiniApp is a turn-based strategy game inspired by Advance Wars, buil
 - **Attack Animation**: Attacks fire an orange projectile ball from attacker to defender, followed by a yellow impact flash on landing; counter-attacks fire a second projectile back immediately after the first lands. The projectile's trajectory depends on shot distance:
   - **Close-range (distance ≤ 1.5 cells — Infantry, Tank, Chopper vs an adjacent target)**: flat straight-line shot, no arc, travels in ~247ms (55% of the base duration)
   - **Long-range (Artillery)**: tall parabolic arc (`arcHeight = 1.2 + dist * 0.35`), travels in the full 450ms. Impact flash and counter-attack timing scale with the actual travel time so hits stay in sync
-- **Sound Effects**: Synthesized audio via Tone.js for all combat events — attack, impact, destroy, counter-attack, move, select, capture, victory, defeat; mute toggle in the UI
+- **Sound Effects**: Synthesized audio via Tone.js for all combat events — attack, impact, destroy, counter-attack, move, select, heal, capture, victory, defeat; mute toggle in the UI
 - **MapLibre Terrain Backdrop**: A real OpenStreetMap raster map renders behind the transparent R3F canvas. The open ground shows the street map through the spaces between the miniatures. Roads and water join across neighboring tiles. The map bearing and pitch sync in real-time with the 3D camera via an imperative `MapLibreBackdropHandle` ref. The R3F canvas uses `gl={{ alpha: true, premultipliedAlpha: false }}` + a `SceneClear` component (via `useThree`) to ensure true WebGL compositing transparency. `MapLibreBackdrop` uses a `ResizeObserver` to defer map initialization until the container has non-zero CSS dimensions.
 - **MapLibre Minimap**: A responsive MapLibre map shows terrain and live unit positions. It sits at the bottom left on narrow screens and the bottom right on larger screens. It renders at 112×112px on mobile and 144×144px on larger screens, derives its orientation/bounds from the active grid size, and uses a minimal offline style with no external tile server.
 
@@ -46,6 +46,7 @@ BattleforFunMiniApp is a turn-based strategy game inspired by Advance Wars, buil
 - **Three Difficulty Levels**: Easy (random), Medium (prioritizes attacks), Hard (targets weakest enemies)
 - **Automated Turn Execution**: AI acts every 3 seconds via interval
 - **Intelligent Targeting**: AI prioritizes weak enemies and optimal positioning
+- **Support Trucks** heal the lowest-HP ally they can reach, moving first if needed. If no ally is in reach, a truck can approach an injured ally. Idle trucks stay put.
 - **Unit Production**: The AI spends its funds to produce new units from Blue-owned empty cities. When outnumbered it prioritises Tank → Chopper → Artillery → Infantry; when even it prefers Artillery → Tank → Chopper → Infantry. Easy difficulty prefers cheaper units first (Infantry → Tank → Artillery → Chopper).
 
 ## Technical Stack
@@ -67,7 +68,7 @@ BattleforFunMiniApp is a turn-based strategy game inspired by Advance Wars, buil
 ```typescript
 interface Unit {
   id: string;
-  type: UnitType;        // 'Infantry' | 'Tank' | 'Artillery' | 'Chopper'
+  type: UnitType;        // 'Infantry' | 'Tank' | 'Artillery' | 'Chopper' | 'Support Truck'
   health: number;
   attack: number;
   defense: number;
@@ -84,7 +85,7 @@ interface Unit {
 - **Range Limit**: Units cannot move beyond their `moveRange`
 - **Collision Detection**: Units cannot move onto occupied tiles
 - **Grid Boundaries**: Movement is restricted to the active grid (`GRID_SIZE × GRID_SIZE`, set from the lobby's Map Size picker)
-- **Terrain Movement Costs**: Road 0.5, Plain/City 1, Forest 2, Mountain 3, Water 4 — Water is traversable but expensive, so only fast units (Tank `moveRange: 5`) can cross a single tile. Choppers ignore terrain cost entirely (always 1 per tile) and can fly over Water/Mountain freely. Units never spawn on Water or Mountain tiles (`findPassableTile` in `Game.tsx`).
+- **Terrain Movement Costs**: Road 0.5, Plain/City 1, Forest 2, Mountain 3, Water 4 — Water is traversable but expensive, so Tanks and Support Trucks can cross a single Water tile. Choppers ignore terrain cost entirely (always 1 per tile) and can fly over Water/Mountain freely. `findPassableTile` in `Game.tsx` avoids Water and Mountain tiles unless no other unoccupied tile is available within four steps.
 
 ### Combat System
 
@@ -100,9 +101,15 @@ counterDamage = calculateDamage(defender, attacker, attackerTerrain)
 ```
 Artillery (`attackRange === 3`) never counter-attacks.
 
-3. Artillery can move or attack once per cooldown. Its move immediately ends the action. Other player units can attack after movement before entering cooldown.
+3. Artillery can move or attack once per cooldown. Its move immediately ends the action. Infantry, Tanks and Choppers can attack after moving.
 
 4. **Unit Elimination**: Units with 0 HP are removed from the battlefield
+
+### Support Trucks
+
+Each team starts with one truck. An owned, empty city can produce another for $200 and 1 AP. A truck has 100 HP, 10 defense and 4 movement points. It cannot attack, counter-attack or heal itself.
+
+A truck restores up to 25 HP to one injured ally on a tile sharing an edge, capped at 100 HP. Only the truck enters cooldown. The player and AI use the same `healTargets` and `healUnit` rules in `src/lib/support.ts`.
 
 ### Economy System
 
@@ -118,7 +125,7 @@ Artillery (`attackRange === 3`) never counter-attacks.
 ### AP & Cooldown System
 
 - **Max AP**: 10 per player
-- A move or stationary attack costs 1 AP. Infantry, Tanks and Choppers can attack after moving at no extra cost, including when the move spends the last AP. Capturing a city costs 1 AP separately.
+- A move, stationary attack or stationary heal costs 1 AP. A follow-up attack or heal is free, even when the move spends the last AP. Capturing a city costs 1 AP separately.
 - **Cooldown**: Units lock for 10 seconds after any action
 - Both teams regain 1 AP every 10 seconds.
 
@@ -131,12 +138,13 @@ AI logic lives in `src/lib/ai.ts` as a pure function `computeAIAction()` that re
 ```
 Game.tsx: tryAIAction() (useCallback)
 └── ai.ts: computeAIAction({ grid, actionPoints, cooldowns, difficulty, funds })
+    ├── Find available Blue units and injured allies
+    ├── Heal a reachable ally if a truck is ready
     ├── Produce a unit at a Blue-owned empty city (if funds allow)
-    ├── Find available Blue units (not on cooldown, have AP)
     ├── Pick unit (difficulty-based selection)
     ├── Try attack first (difficulty-based targeting)
     ├── Choose a reachable destination and return its path for movement
-    └── Returns { type: 'produce' | 'attack' | 'move', unit, newGrid, ... } or null
+    └── Returns { type: 'produce' | 'attack' | 'move' | 'heal', unit, newGrid, ... } or null
 
 tryAIAction then applies counter-attack damage on top of newGrid before
 calling setGrid — so Red units retaliate against AI attacks just as they
@@ -152,7 +160,7 @@ cost from resources.Blue.
 | Medium | Prefer units that can attack | Random attackable enemy | Artillery → Tank → Chopper → Infantry (when even); Tank → Chopper → Artillery → Infantry (when outnumbered) |
 | Hard | Prefer units near weak enemies | Lowest-HP enemy | Artillery → Tank → Chopper → Infantry (when even); Tank → Chopper → Artillery → Infantry (when outnumbered) |
 
-The AI spends 1 AP per production (same as a move/attack) and production is gated on having at least one Blue-owned, unoccupied city and enough `resources.Blue` to cover `UNIT_COSTS[type]`.
+Across all difficulties, the AI prioritizes a replacement Support Truck when it has injured units and no truck. The AI spends 1 AP per production (same as a move/attack) and production is gated on having at least one Blue-owned, unoccupied city and enough `resources.Blue` to cover `UNIT_COSTS[type]`.
 
 ## 3D Rendering
 
@@ -205,6 +213,7 @@ The two teams face opposite ways on red or blue bases. Occupied tiles keep small
 | Tank | Low tracked hull, inset wheels and striped turret |
 | Artillery | Large wheels, split carriage and steeply raised silhouette |
 | Chopper | Two cockpit windows, landing skids and a spinning rotor |
+| Support Truck | Team-colored cab, large rolling wheels, green wrench on the roof |
 
 `unitModels.ts` caches the merged geometry of stationary units. During movement, the model uses separate leg or wheel meshes for animation. The chopper rotor spins separately. Live and defeated units share `UnitModel`.
 
@@ -257,9 +266,9 @@ The board container in `Game.tsx` uses CSS stacking: `MapLibreBackdrop` at `posi
 
 ### Click Handling & Hover Hitbox
 
-Each tile’s invisible ground plane, raised scenery and unit share the same click and hover handlers. Clicking the top of a unit selects its tile even if a different tile is visible behind it. The factory menu uses the pointer position. The selected unit and its options are derived from the live grid. Each red health badge is a keyboard-accessible button that uses the same tile handler as the model.
+Each tile’s invisible ground plane, raised scenery and unit share the same click and hover handlers. Clicking the top of a unit selects its tile even if a different tile is visible behind it. The factory menu uses the pointer position. The selected unit and its options are derived from the live grid. Each red attack badge or green heal badge is a keyboard-accessible button that uses the same tile handler as the model.
 
-Health bars and cooldown timers let pointer events reach the board. The red target badges accept clicks and taps. `PositionGauges` projects each base into screen space every frame and moves its label to the side when another unit stands directly in front.
+Health bars and cooldown timers let pointer events reach the board. Both types of target badge accept clicks and taps. `PositionGauges` projects each base into screen space every frame and moves its label to the side when another unit stands directly in front.
 
 ## UI Layout
 
@@ -312,7 +321,8 @@ src/
 │   ├── grid.ts               # Grid generation, movement/attack range, terrain helpers
 │   ├── movement.ts           # Path interpolation and travel timing
 │   ├── realMap.ts            # Overpass API fetch → TerrainType[][] grid; localStorage cache; multi-endpoint fallback
-│   ├── sounds.ts             # Tone.js synthesized sound effects (8 events)
+│   ├── sounds.ts             # Tone.js synthesized sound effects
+│   ├── support.ts            # Healing targets, HP preview and recovery
 │   └── units.ts              # Unit factory (createUnit)
 └── types/
     └── game.ts               # Type definitions (Unit, Tile, Terrain, City, etc.)
@@ -343,8 +353,9 @@ npm run dev
 1. **Select a Unit**: Click on one of your red units in the 3D scene
 2. **Move**: Click a blue-highlighted tile to move there
 3. Tap a red-marked enemy or its health badge to attack. The targets refresh as units move.
-4. Moving Artillery starts cooldown immediately. For other units with follow-up options, tap a marked enemy to attack, choose Capture with eligible infantry, or choose Wait to finish the action.
-5. **Factory**: Click an owned empty city to open the unit production menu
+4. With a Support Truck, tap a green-marked ally or its heart badge to heal. You can move beside the ally first.
+5. Moving Artillery starts cooldown immediately. If a follow-up is available, attack, heal, capture with eligible Infantry or choose Wait to finish the action.
+6. **Factory**: Click an owned empty city to open the unit production menu
 
 ### Camera Navigation
 
@@ -369,7 +380,7 @@ interface GameBoard3DProps {
   grid: Tile[][];
   selectedUnit: Unit | null;
   movementRange: [number, number][];
-  attackRange: [number, number][];
+  targets: ReadonlyMap<string, TargetAction>;
   unitCooldowns: Record<string, number>;
   now: number;
   onTileClick: (x: number, y: number, screenX: number, screenY: number) => void;

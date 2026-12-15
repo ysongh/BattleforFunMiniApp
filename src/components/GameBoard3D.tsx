@@ -2,7 +2,7 @@ import { useRef, useState, useEffect } from 'react';
 import { Canvas, useFrame, useThree, type ThreeEvent } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
 import * as THREE from 'three';
-import type { Tile, Unit, TerrainType } from '../types/game';
+import type { Tile, Unit, TerrainType, TargetAction } from '../types/game';
 import type { MapLibreBackdropHandle } from './MapLibreBackdrop';
 import { type ActiveMoves, type UnitMove, sampleMove } from '../lib/movement';
 import { MovementTrail } from './MovementTrail';
@@ -42,7 +42,7 @@ interface TileProps {
   grid: Tile[][];
   isSelected: boolean;
   isMovement: boolean;
-  isAttack: boolean;
+  targetAction?: TargetAction;
   isHovered: boolean;
   cooling: boolean;
   move?: UnitMove;
@@ -52,7 +52,7 @@ interface TileProps {
   onPointerOut: (e: ThreeEvent<PointerEvent>) => void;
 }
 
-function Tile3D({ tile, grid, isSelected, isMovement, isAttack, isHovered, cooling, move, onRoute, ...events }: TileProps) {
+function Tile3D({ tile, grid, isSelected, isMovement, targetAction, isHovered, cooling, move, onRoute, ...events }: TileProps) {
   const [gx, gy] = tile.position;
   const { unit, terrain } = tile;
   const scenery = terrainGeometry(tile, grid);
@@ -60,14 +60,8 @@ function Tile3D({ tile, grid, isSelected, isMovement, isAttack, isHovered, cooli
   const compact = raised && (!!unit || onRoute);
   const angle = terrain.type === 'Mountain' || terrain.type === 'Forest' ? gx * 1.35 + gy * 2.19 : 0;
 
-  // Highlight ring color priority: selected > movement > attack
-  const highlightColor = isSelected
-    ? '#facc15'
-    : isMovement
-      ? '#60a5fa'
-      : isAttack
-        ? '#ff304b'
-        : null;
+  const targetColor = targetAction === 'heal' ? '#00de89' : '#ff304b';
+  const highlightColor = isSelected ? '#facc15' : isMovement ? '#60a5fa' : targetAction ? targetColor : null;
 
   return (
     <group position={[gx, 0, gy]}>
@@ -107,7 +101,7 @@ function Tile3D({ tile, grid, isSelected, isMovement, isAttack, isHovered, cooli
       {highlightColor && (
         <mesh position={[0, 0.045, 0]}>
           <boxGeometry args={[0.96, 0.03, 0.96]} />
-          <meshLambertMaterial color={highlightColor} transparent opacity={isAttack ? 0.3 : 0.65} />
+          <meshLambertMaterial color={highlightColor} transparent opacity={targetAction ? 0.3 : 0.65} />
         </mesh>
       )}
 
@@ -123,7 +117,7 @@ function Tile3D({ tile, grid, isSelected, isMovement, isAttack, isHovered, cooli
         <UnitPiece
           unit={unit}
           selected={isSelected}
-          targetable={isAttack}
+          targetAction={targetAction}
           hovered={isHovered}
           cooling={cooling}
           move={move}
@@ -338,11 +332,10 @@ interface GridSceneProps extends GameBoard3DProps {
 }
 
 function GridScene({
-  grid, selectedUnit, movementRange, attackRange, unitCooldowns, now,
+  grid, selectedUnit, movementRange, targets, unitCooldowns, now,
   onTileClick, attackEvent, mapBackdropRef, hoveredTile, setHoveredTile, moves = {},
 }: GridSceneProps) {
   const moveSet = new Set(movementRange.map(([x, y]) => `${x},${y}`));
-  const attackSet = new Set(attackRange.map(([x, y]) => `${x},${y}`));
 
   // Grid-size-aware camera config. For a 10×10 grid this reproduces the
   // original values: target (4.5, 0, 4.5), initial camera ~[4.5, 13, 16], maxDistance 24.
@@ -472,7 +465,7 @@ function GridScene({
               grid={grid}
               isSelected={isSel}
               isMovement={moveSet.has(key)}
-              isAttack={attackSet.has(key)}
+              targetAction={targets.get(key)}
               isHovered={hoveredTile === key}
               cooling={!!unit && unitCooldowns[unit.id] > now}
               move={unit ? moves[unit.id] : undefined}
@@ -496,7 +489,7 @@ function GridScene({
       )}
 
       {Object.entries(moves).map(([id, move]) =>
-        (move.type === 'Tank' || move.type === 'Artillery') && <MovementTrail key={id} move={move} />,
+        (move.type === 'Tank' || move.type === 'Artillery' || move.type === 'Support Truck') && <MovementTrail key={id} move={move} />,
       )}
 
       {/* Dying unit animations */}
@@ -569,7 +562,7 @@ export interface GameBoard3DProps {
   grid: Tile[][];
   selectedUnit: Unit | null;
   movementRange: [number, number][];
-  attackRange: [number, number][];
+  targets: ReadonlyMap<string, TargetAction>;
   unitCooldowns: Record<string, number>;
   now: number;
   onTileClick: (x: number, y: number, screenX: number, screenY: number) => void;
@@ -584,7 +577,8 @@ export default function GameBoard3D(props: GameBoard3DProps) {
 
   if (!props.grid.length) return null;
 
-  const overTarget = props.attackRange.some(([x, y]) => hoveredTile === `${x},${y}`);
+  const overTarget = hoveredTile && props.targets.get(hoveredTile);
+  const cursor = overTarget === 'heal' ? 'pointer' : overTarget ? 'crosshair' : undefined;
   const N = props.grid.length;
   const center = (N - 1) / 2;
   const scale = N / 10;
@@ -593,7 +587,7 @@ export default function GameBoard3D(props: GameBoard3DProps) {
   return (
     // position: absolute + inset: 0 overlays the canvas exactly over the
     // MapLibreBackdrop (also absolute inset-0). z-index: 1 keeps it on top.
-    <div style={{ position: 'absolute', inset: 0, zIndex: 1, cursor: overTarget ? 'crosshair' : undefined }}>
+    <div style={{ position: 'absolute', inset: 0, zIndex: 1, cursor }}>
       <Canvas
         key={N}
         camera={{ position: cameraPosition, fov: 42 }}
@@ -616,7 +610,7 @@ export default function GameBoard3D(props: GameBoard3DProps) {
         anchors={gauges}
         grid={props.grid}
         selectedUnit={props.selectedUnit}
-        attackRange={props.attackRange}
+        targets={props.targets}
         onTileClick={props.onTileClick}
         hoveredTile={hoveredTile}
         moves={props.moves}

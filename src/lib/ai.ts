@@ -1,8 +1,9 @@
 import type { Unit, Tile, UnitType, City } from '../types/game';
-import { GRID_SIZE, UNIT_COSTS } from './constants';
+import { GRID_SIZE, HEAL_RANGE, UNIT_COSTS } from './constants';
 import { calculateDamage } from './combat';
 import { planMovement } from './grid';
 import { createUnit } from './units';
+import { healUnit, missingHealth } from './support';
 
 interface AIContext {
   grid: Tile[][];
@@ -29,6 +30,13 @@ type AIAction = {
   toY: number;
   newGrid: Tile[][];
 } | {
+  type: 'heal';
+  unit: Unit;
+  target: Unit;
+  amount: number;
+  path: [number, number][];
+  newGrid: Tile[][];
+} | {
   type: 'produce';
   unit: Unit;
   unitType: UnitType;
@@ -38,18 +46,66 @@ type AIAction = {
   newGrid: Tile[][];
 };
 
+// Try the weakest reachable ally first. If none is within one move, close
+// the distance without using a turn to drive an idle truck toward enemies.
+function supportAction(truck: Unit, injured: Unit[], grid: Tile[][]): AIAction | null {
+  const allies = injured.filter(ally => ally.id !== truck.id).sort((a, b) => a.health - b.health);
+  if (!allies.length) return null;
+
+  const [fromX, fromY] = truck.position;
+  const { destinations, pathTo } = planMovement(truck, grid);
+  let destination: [number, number] | undefined;
+  let target: Unit | undefined;
+  for (const ally of allies) {
+    const [x, y] = ally.position;
+    const distance = ([tx, ty]: [number, number]) => Math.abs(x - tx) + Math.abs(y - ty);
+    let best = truck.position;
+    for (const pos of destinations) {
+      if (distance(pos) < distance(best)) best = pos;
+    }
+    if (distance(best) <= HEAL_RANGE) {
+      destination = best;
+      target = ally;
+      break;
+    }
+    if (best !== truck.position) destination ??= best;
+  }
+  if (!destination) return null;
+
+  const [toX, toY] = destination;
+  const path = pathTo(toX, toY);
+  const moved = { ...truck, position: destination };
+  let newGrid = grid;
+  if (path.length) {
+    newGrid = grid.map(row => row.slice());
+    newGrid[fromY][fromX] = { ...grid[fromY][fromX], unit: null };
+    newGrid[toY][toX] = { ...grid[toY][toX], unit: moved };
+  }
+  if (!target) return { type: 'move', unit: truck, fromX, fromY, toX, toY, path, newGrid };
+
+  const result = healUnit(moved, newGrid, ...target.position);
+  return result && { type: 'heal', unit: truck, path, ...result };
+}
+
 export const computeAIAction = (ctx: AIContext): AIAction | null => {
   const { grid, actionPoints, cooldowns, difficulty, funds } = ctx;
   const currentTime = Date.now();
 
   if (actionPoints <= 0 || grid.length === 0) return null;
 
+  const trucks: Unit[] = [];
+  const injured: Unit[] = [];
   // Find available Blue units (not on cooldown)
   const available: { unit: Unit; x: number; y: number }[] = [];
   for (let y = 0; y < GRID_SIZE; y++) {
     for (let x = 0; x < GRID_SIZE; x++) {
       const unit = grid[y][x].unit;
       if (unit?.player === 'Blue') {
+        if (missingHealth(unit)) injured.push(unit);
+        if (unit.type === 'Support Truck') {
+          trucks.push(unit);
+          continue;
+        }
         const cd = cooldowns[unit.id];
         if (!cd || currentTime >= cd) {
           available.push({ unit, x, y });
@@ -74,6 +130,14 @@ export const computeAIAction = (ctx: AIContext): AIAction | null => {
   }
   if (redUnits.length === 0) return null;
 
+  let approach: AIAction | null = null;
+  for (const truck of trucks) {
+    if (cooldowns[truck.id] > currentTime) continue;
+    const action = supportAction(truck, injured, grid);
+    if (action?.type === 'heal') return action;
+    approach ??= action;
+  }
+
   // ── Produce a unit from an owned, empty city (if affordable) ─────────────
   // Preferred order by difficulty: hard/medium favour Tank when outnumbered.
   const blueCount = available.length;
@@ -87,6 +151,7 @@ export const computeAIAction = (ctx: AIContext): AIAction | null => {
         ? ['Tank', 'Chopper', 'Artillery', 'Infantry']
         : ['Artillery', 'Tank', 'Chopper', 'Infantry'];
 
+    if (!trucks.length && injured.length) order.unshift('Support Truck');
     const affordable = order.find(t => funds >= UNIT_COSTS[t]);
     if (affordable) {
       const factory = blueFactories[Math.floor(Math.random() * blueFactories.length)];
@@ -111,7 +176,7 @@ export const computeAIAction = (ctx: AIContext): AIAction | null => {
     }
   }
 
-  if (available.length === 0) return null;
+  if (available.length === 0) return approach;
 
   // Pick a unit — prefer those that can attack
   let chosen: { unit: Unit; x: number; y: number };
@@ -121,6 +186,8 @@ export const computeAIAction = (ctx: AIContext): AIAction | null => {
       return dist <= unit.attackRange;
     })
   );
+
+  if (approach && !canAttack.length) return approach;
 
   if (difficulty === 'easy') {
     chosen = available[Math.floor(Math.random() * available.length)];

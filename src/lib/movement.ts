@@ -10,7 +10,7 @@ export interface UnitMove {
 
 export type ActiveMoves = Record<string, UnitMove>;
 
-const stepMs: Record<UnitType, number> = { Infantry: 285, Tank: 205, Artillery: 240, Chopper: 175 };
+const stepMs: Record<UnitType, number> = { Infantry: 285, Tank: 205, Artillery: 240, Chopper: 175, 'Support Truck': 220 };
 
 export function createMove(unit: Unit, path: UnitMove['path'], start: number): UnitMove {
   const duration = Math.min(1750, 240 + (path.length - 1) * stepMs[unit.type]);

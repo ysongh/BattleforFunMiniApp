@@ -242,13 +242,28 @@ button,
   box-shadow: 0 0 0 1.5px #fff, 0 2px 6px #003f3399;
 }
 
-.unit-gauge[data-target="heal"] .target-badge {
+.unit-gauge[data-target]:not([data-target="attack"]) .target-badge {
   cursor: pointer;
 }
 
 .unit-gauge[data-target="heal"]:is(:hover, :focus-within) {
   background: #00865b;
   box-shadow: 0 0 0 2px #fff, 0 0 0 4px #00dc80;
+}
+
+.unit-gauge:is([data-target="load"], [data-target="unload"]) {
+  background: #652aba;
+  box-shadow: 0 0 0 1.5px #fff, 0 2px 6px #31125899;
+}
+
+.unit-gauge[data-target="unload"] {
+  padding: 4px;
+  border-radius: 50%;
+}
+
+.unit-gauge:is([data-target="load"], [data-target="unload"]):is(:hover, :focus-within) {
+  background: #7835ce;
+  box-shadow: 0 0 0 2px #fff, 0 0 0 4px #ac55ff;
 }
 
 .health-gain {

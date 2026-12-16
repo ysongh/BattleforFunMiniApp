@@ -84,6 +84,15 @@ export const generateInitialGrid = (terrainOverride?: TerrainType[][]): Tile[][]
   return grid;
 };
 
+// Leaving a partially captured city breaks the capture, including when boarding.
+export function vacateTile(tile: Tile): Tile {
+  const city = tile.terrain.isCity ? tile.terrain as City : null;
+  if (city && city.owner !== tile.unit?.player && city.captureProgress > 0) {
+    return { ...tile, unit: null, terrain: { ...city, captureProgress: 0 } as City };
+  }
+  return { ...tile, unit: null };
+}
+
 interface Step {
   position: [number, number];
   cost: number;

@@ -38,6 +38,18 @@ function infantry(paint: Paint, moving: boolean) {
     m.box(paint.trim, [s * 0.173, 0.329, 0.104], [0.122, 0.116, 0.163], 0.04, [-0.28, 0, 0]);
   }
 
+  // Held diagonally across the chest so both hands read at board scale.
+  m.box(graphite, [0.016, 0.35, 0.214], [0.392, 0.102, 0.097], 0.018, [0, 0, 0.13]);
+  m.box(gold, [0.018, 0.354, 0.264], [0.092, 0.033, 0.008], 0, [0, 0, 0.13]);
+  m.drum(rubber, [0.265, 0.383, 0.214], 0.037, 0.144, [0, 0, -1.44]);
+  m.drum(steel, [0.33, 0.392, 0.214], 0.052, 0.066, [0, 0, -1.44]);
+  for (const s of [-1, 1]) {
+    m.box(rubber, [s * 0.128, 0.318 + s * 0.016, 0.223], [0.096, 0.09, 0.105], 0.033);
+  }
+  return mergeGeometries([m.build(), infantryHelmet(paint)]);
+}
+
+function infantryHelmet(paint: Paint) {
   // Oversized helmet with a racing stripe, ear guards and a wraparound visor.
   const head = new Model();
   head.box(rubber, [0, 0.555, 0.021], [0.387, 0.217, 0.354], 0.085);
@@ -54,16 +66,7 @@ function infantry(paint: Paint, moving: boolean) {
     head.box(paint.trim, [s * 0.235, 0.548, 0.019], [0.02, 0.076, 0.078], 0.01);
   }
 
-  // Held diagonally across the chest so both hands read at board scale.
-  m.box(graphite, [0.016, 0.35, 0.214], [0.392, 0.102, 0.097], 0.018, [0, 0, 0.13]);
-  m.box(gold, [0.018, 0.354, 0.264], [0.092, 0.033, 0.008], 0, [0, 0, 0.13]);
-  m.drum(rubber, [0.265, 0.383, 0.214], 0.037, 0.144, [0, 0, -1.44]);
-  m.drum(steel, [0.33, 0.392, 0.214], 0.052, 0.066, [0, 0, -1.44]);
-  for (const s of [-1, 1]) {
-    m.box(rubber, [s * 0.128, 0.318 + s * 0.016, 0.223], [0.096, 0.09, 0.105], 0.033);
-  }
-  const helmet = head.build().translate(0, -0.53, 0).rotateX(-0.29).translate(0, 0.53, 0);
-  return mergeGeometries([m.build(), helmet]);
+  return head.build().translate(0, -0.53, 0).rotateX(-0.29).translate(0, 0.53, 0);
 }
 
 export const hubPositions = [-2, -1, 0, 1, 2].map(i => i * 0.119 - 0.025);
@@ -174,7 +177,7 @@ function truckWheels(m: Model, x: number) {
   }
 }
 
-function supportTruck(paint: Paint, moving: boolean) {
+function supportTruck(paint: Paint, moving: boolean, loaded: boolean) {
   const m = new Model();
   if (!moving) for (const x of truckAxles) truckWheels(m, x);
   m.box(graphite, [0, 0.163, 0], [0.789, 0.123, 0.362], 0.035);
@@ -195,6 +198,23 @@ function supportTruck(paint: Paint, moving: boolean) {
   m.box(paint.body, [-0.183, 0.406, 0], [0.436, 0.334, 0.48], 0.036);
   m.box(white, [-0.183, 0.578, 0], [0.414, 0.035, 0.46], 0.017);
   const green = '#009856';
+  for (const s of [-1, 1]) {
+    m.box('#29b8dc', [0.22, 0.444, s * 0.209], [0.178, 0.087, 0.017], 0.008);
+    m.box(paint.trim, [0.121, 0.433, s * 0.21], [0.025, 0.132, 0.026]);
+    m.box('#fff09e', [0.396, 0.314, s * 0.151], [0.027, 0.058, 0.079], 0.011);
+    m.box(white, [-0.18, 0.425, s * 0.24], [0.361, 0.148, 0.018], 0.009);
+    m.box(green, [-0.18, 0.425, s * 0.253], [0.118, 0.043, 0.012]);
+    m.box(green, [-0.18, 0.425, s * 0.253], [0.043, 0.119, 0.012]);
+    m.box('#ffd780', [-0.402, 0.31, s * 0.189], [0.017, 0.07, 0.05]);
+  }
+  if (loaded) {
+    // Show the same Infantry helmet through a hatch, including while driving.
+    m.drum(graphite, [-0.183, 0.602, 0], 0.195, 0.036);
+    m.drum(rubber, [-0.183, 0.624, 0], 0.165, 0.016);
+    const rider = infantryHelmet(paint).scale(0.72, 0.72, 0.72).rotateY(1.15).translate(-0.183, 0.268, 0);
+    return mergeGeometries([m.build(), rider]);
+  }
+
   const wrench = new THREE.Shape();
   wrench.moveTo(-0.034, -0.089);
   wrench.lineTo(-0.034, 0.039);
@@ -211,15 +231,6 @@ function supportTruck(paint: Paint, moving: boolean) {
   wrench.holes.push(hole);
   const emblem = new THREE.ExtrudeGeometry(wrench, { depth: 0.008, bevelEnabled: false, curveSegments: 8 });
   m.add(emblem.rotateZ(-0.65).rotateX(-Math.PI / 2), green, [-0.183, 0.595, 0]);
-  for (const s of [-1, 1]) {
-    m.box('#29b8dc', [0.22, 0.444, s * 0.209], [0.178, 0.087, 0.017], 0.008);
-    m.box(paint.trim, [0.121, 0.433, s * 0.21], [0.025, 0.132, 0.026]);
-    m.box('#fff09e', [0.396, 0.314, s * 0.151], [0.027, 0.058, 0.079], 0.011);
-    m.box(white, [-0.18, 0.425, s * 0.24], [0.361, 0.148, 0.018], 0.009);
-    m.box(green, [-0.18, 0.425, s * 0.253], [0.118, 0.043, 0.012]);
-    m.box(green, [-0.18, 0.425, s * 0.253], [0.043, 0.119, 0.012]);
-    m.box('#ffd780', [-0.402, 0.31, s * 0.189], [0.017, 0.07, 0.05]);
-  }
   return m.build();
 }
 
@@ -269,12 +280,12 @@ const builders = { Infantry: infantry, Tank: tank, Artillery: artillery, Chopper
 const geometries = new Map<string, THREE.BufferGeometry>();
 
 // Stationary miniatures keep a single mesh. Only moving pieces have joints.
-export function unitGeometry(type: UnitType, player: Player, moving = false) {
+export function unitGeometry(type: UnitType, player: Player, moving = false, loaded = false) {
   const articulated = moving && type !== 'Chopper';
-  const key = player + type + articulated;
+  const key = player + type + articulated + loaded;
   let geometry = geometries.get(key);
   if (!geometry) {
-    geometry = builders[type](paints[player], articulated);
+    geometry = builders[type](paints[player], articulated, loaded);
     geometries.set(key, geometry);
   }
   return geometry;

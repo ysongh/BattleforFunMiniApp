@@ -8,7 +8,7 @@ import { type ActiveMoves, type UnitMove, sampleMove } from '../lib/movement';
 import { MovementTrail } from './MovementTrail';
 import { terrainGeometry } from './terrainModels';
 import { UnitGauges, PositionGauges, type GaugeAnchors } from './UnitGauges';
-import { FIGURE_Y, UnitModel, UnitPiece } from './UnitPiece';
+import { FIGURE_Y, targetColors, UnitModel, UnitPiece } from './UnitPiece';
 
 // ── Terrain visual config ──────────────────────────────────────────────────
 
@@ -57,11 +57,10 @@ function Tile3D({ tile, grid, isSelected, isMovement, targetAction, isHovered, c
   const { unit, terrain } = tile;
   const scenery = terrainGeometry(tile, grid);
   const raised = terrain.type === 'Forest' || terrain.type === 'Mountain' || terrain.type === 'City';
-  const compact = raised && (!!unit || onRoute);
+  const compact = raised && (!!unit || onRoute || targetAction === 'unload');
   const angle = terrain.type === 'Mountain' || terrain.type === 'Forest' ? gx * 1.35 + gy * 2.19 : 0;
 
-  const targetColor = targetAction === 'heal' ? '#00de89' : '#ff304b';
-  const highlightColor = isSelected ? '#facc15' : isMovement ? '#60a5fa' : targetAction ? targetColor : null;
+  const highlightColor = isSelected ? '#facc15' : isMovement ? '#60a5fa' : targetAction ? targetColors[targetAction] : null;
 
   return (
     <group position={[gx, 0, gy]}>
@@ -101,7 +100,7 @@ function Tile3D({ tile, grid, isSelected, isMovement, targetAction, isHovered, c
       {highlightColor && (
         <mesh position={[0, 0.045, 0]}>
           <boxGeometry args={[0.96, 0.03, 0.96]} />
-          <meshLambertMaterial color={highlightColor} transparent opacity={targetAction ? 0.3 : 0.65} />
+          <meshLambertMaterial color={highlightColor} transparent opacity={targetAction && targetAction !== 'unload' ? 0.3 : 0.65} />
         </mesh>
       )}
 
@@ -412,15 +411,17 @@ function GridScene({
   const prevUnitsRef = useRef(new Map<string, Omit<DyingEntry, 'startTime'>>());
 
   useEffect(() => {
+    const passengers = new Set<string>();
     const snapshot = new Map<string, Omit<DyingEntry, 'startTime'>>();
     for (const row of grid) {
       for (const { unit, position: [gx, gy] } of row) {
+        if (unit?.passenger) passengers.add(unit.passenger.id);
         if (unit) snapshot.set(unit.id, { unit, gx, gy });
       }
     }
     const newDying = new Map<string, DyingEntry>();
     prevUnitsRef.current.forEach((entry, id) => {
-      if (!snapshot.has(id)) newDying.set(id, { ...entry, startTime: performance.now() });
+      if (!snapshot.has(id) && !passengers.has(id)) newDying.set(id, { ...entry, startTime: performance.now() });
     });
     if (newDying.size) setDyingUnits(prev => new Map([...newDying, ...prev]));
     prevUnitsRef.current = snapshot;
@@ -578,7 +579,7 @@ export default function GameBoard3D(props: GameBoard3DProps) {
   if (!props.grid.length) return null;
 
   const overTarget = hoveredTile && props.targets.get(hoveredTile);
-  const cursor = overTarget === 'heal' ? 'pointer' : overTarget ? 'crosshair' : undefined;
+  const cursor = overTarget === 'attack' ? 'crosshair' : overTarget ? 'pointer' : undefined;
   const N = props.grid.length;
   const center = (N - 1) / 2;
   const scale = N / 10;

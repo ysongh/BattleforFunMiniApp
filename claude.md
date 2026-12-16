@@ -28,7 +28,7 @@ BattleforFunMiniApp is a turn-based strategy game inspired by Advance Wars, buil
 - **Multiple Unit Types**: Infantry, Tanks, Artillery, Choppers and Support Trucks, each with distinct 3D shapes and stats. Choppers fly over every terrain (movement cost = 1 everywhere, including Water/Mountain).
 - Each miniature has a health bar at its base. Hover over a unit or select it to see exact HP. A countdown appears while the unit is recharging. The Unit intel panel shows the selected unit’s stats.
 - Both sides travel along terrain-aware routes. Infantry walk, tanks, artillery and trucks roll with dust trails, and choppers lift and bank. The base, health bar and minimap marker follow the same path.
-- Blue tiles mark movement options. A gold ring marks the selected unit. Attackable enemies have red rings and clickable red health badges. When a Support Truck is selected, injured allies in range have green rings and heart badges showing the HP they will recover.
+- Blue tiles mark movement options. A gold ring marks the selected unit. Attackable enemies have red rings and clickable red health badges. When a Support Truck is selected, injured allies in range have green rings and heart badges showing the HP they will recover. Load and Unload switch to purple markers for eligible Infantry or open land.
 - **Hover Highlight**: Mousing over any tile shows a white semi-transparent overlay
 - **City Capture & Funds**: Infantry can capture neutral/enemy cities; capturing awards $1000
 - **Counter-Attack System**: Close-range enemies (Infantry, Tank) retaliate when attacked; damage uses the same formula as a normal attack. Counter-attacks apply symmetrically — both when the player attacks AI units and when the AI attacks player units
@@ -46,7 +46,7 @@ BattleforFunMiniApp is a turn-based strategy game inspired by Advance Wars, buil
 - **Three Difficulty Levels**: Easy (random), Medium (prioritizes attacks), Hard (targets weakest enemies)
 - **Automated Turn Execution**: AI acts every 3 seconds via interval
 - **Intelligent Targeting**: AI prioritizes weak enemies and optimal positioning
-- **Support Trucks** heal the lowest-HP ally they can reach, moving first if needed. If no ally is in reach, a truck can approach an injured ally. Idle trucks stay put.
+- **Support Trucks** deliver passengers when possible and heal the lowest-HP ally they can reach. When no attack or higher-priority action is available, a truck can approach a hurt ally or pick up distant Infantry for a ride.
 - **Unit Production**: The AI spends its funds to produce new units from Blue-owned empty cities. When outnumbered it prioritises Tank → Chopper → Artillery → Infantry; when even it prefers Artillery → Tank → Chopper → Infantry. Easy difficulty prefers cheaper units first (Infantry → Tank → Artillery → Chopper).
 
 ## Technical Stack
@@ -76,6 +76,7 @@ interface Unit {
   attackRange: number;
   position: [number, number];  // [x, y] grid coordinates (0 to GRID_SIZE-1)
   player: Player;              // 'Red' | 'Blue'
+  passenger?: Omit<Unit, 'position' | 'passenger'>;
 }
 ```
 
@@ -109,7 +110,11 @@ Artillery (`attackRange === 3`) never counter-attacks.
 
 Each team starts with one truck. An owned, empty city can produce another for $200 and 1 AP. A truck has 100 HP, 10 defense and 4 movement points. It cannot attack, counter-attack or heal itself.
 
-A truck restores up to 25 HP to one injured ally on a tile sharing an edge, capped at 100 HP. Only the truck enters cooldown. The player and AI use the same `healTargets` and `healUnit` rules in `src/lib/support.ts`.
+A truck may move first, then perform one action on a tile sharing an edge. Only the truck enters the 10-second cooldown. Both teams use the same rules in `src/lib/support.ts`.
+
+- **Heal** restores up to 25 HP to one injured ally, capped at 100 HP. A loaded truck can still heal allies on the board.
+- **Load** takes one friendly Infantry off the board and resets any partial city capture on its old tile. The passenger keeps its ID, HP and cooldown. It counts toward the team total and cannot act or be targeted separately. Destroying the truck also removes the passenger.
+- **Unload** places the passenger on one unoccupied adjacent land tile, including cities. Unloading does not start a capture or reset the Infantry cooldown.
 
 ### Economy System
 
@@ -125,7 +130,7 @@ A truck restores up to 25 HP to one injured ally on a tile sharing an edge, capp
 ### AP & Cooldown System
 
 - **Max AP**: 10 per player
-- A move, stationary attack or stationary heal costs 1 AP. A follow-up attack or heal is free, even when the move spends the last AP. Capturing a city costs 1 AP separately.
+- A move, stationary attack or truck action costs 1 AP. A follow-up attack, heal, load or unload is free, even when the move spends the last AP. Capturing a city costs 1 AP separately.
 - **Cooldown**: Units lock for 10 seconds after any action
 - Both teams regain 1 AP every 10 seconds.
 
@@ -139,12 +144,13 @@ AI logic lives in `src/lib/ai.ts` as a pure function `computeAIAction()` that re
 Game.tsx: tryAIAction() (useCallback)
 └── ai.ts: computeAIAction({ grid, actionPoints, cooldowns, difficulty, funds })
     ├── Find available Blue units and injured allies
-    ├── Heal a reachable ally if a truck is ready
+    ├── Deliver a passenger or heal a reachable ally if a truck is ready
     ├── Produce a unit at a Blue-owned empty city (if funds allow)
     ├── Pick unit (difficulty-based selection)
     ├── Try attack first (difficulty-based targeting)
+    ├── Consider loading Infantry for transport
     ├── Choose a reachable destination and return its path for movement
-    └── Returns { type: 'produce' | 'attack' | 'move' | 'heal', unit, newGrid, ... } or null
+    └── Returns { type: 'produce' | 'attack' | 'move' | 'heal' | 'load' | 'unload', unit, newGrid, ... } or null
 
 tryAIAction then applies counter-attack damage on top of newGrid before
 calling setGrid — so Red units retaliate against AI attacks just as they
@@ -213,7 +219,7 @@ The two teams face opposite ways on red or blue bases. Occupied tiles keep small
 | Tank | Low tracked hull, inset wheels and striped turret |
 | Artillery | Large wheels, split carriage and steeply raised silhouette |
 | Chopper | Two cockpit windows, landing skids and a spinning rotor |
-| Support Truck | Team-colored cab, large rolling wheels, green wrench on the roof |
+| Support Truck | Team-colored cab, rolling wheels and a green roof wrench that changes to an Infantry helmet when occupied |
 
 `unitModels.ts` caches the merged geometry of stationary units. During movement, the model uses separate leg or wheel meshes for animation. The chopper rotor spins separately. Live and defeated units share `UnitModel`.
 
@@ -266,9 +272,9 @@ The board container in `Game.tsx` uses CSS stacking: `MapLibreBackdrop` at `posi
 
 ### Click Handling & Hover Hitbox
 
-Each tile’s invisible ground plane, raised scenery and unit share the same click and hover handlers. Clicking the top of a unit selects its tile even if a different tile is visible behind it. The factory menu uses the pointer position. The selected unit and its options are derived from the live grid. Each red attack badge or green heal badge is a keyboard-accessible button that uses the same tile handler as the model.
+Each tile’s invisible ground plane, raised scenery and unit share the same click and hover handlers. Clicking the top of a unit selects its tile even if a different tile is visible behind it. The factory menu uses the pointer position. The selected unit and its options are derived from the live grid. Each attack, heal, load or unload badge is a keyboard-accessible button that uses the same tile handler as the model.
 
-Health bars and cooldown timers let pointer events reach the board. Both types of target badge accept clicks and taps. `PositionGauges` projects each base into screen space every frame and moves its label to the side when another unit stands directly in front.
+Health bars and cooldown timers let pointer events reach the board. Target badges accept clicks and taps. `PositionGauges` projects each base into screen space every frame and moves its label to the side when another unit stands directly in front.
 
 ## UI Layout
 
@@ -322,7 +328,7 @@ src/
 │   ├── movement.ts           # Path interpolation and travel timing
 │   ├── realMap.ts            # Overpass API fetch → TerrainType[][] grid; localStorage cache; multi-endpoint fallback
 │   ├── sounds.ts             # Tone.js synthesized sound effects
-│   ├── support.ts            # Healing targets, HP preview and recovery
+│   ├── support.ts            # Healing, boarding and unloading
 │   └── units.ts              # Unit factory (createUnit)
 └── types/
     └── game.ts               # Type definitions (Unit, Tile, Terrain, City, etc.)
@@ -353,8 +359,8 @@ npm run dev
 1. **Select a Unit**: Click on one of your red units in the 3D scene
 2. **Move**: Click a blue-highlighted tile to move there
 3. Tap a red-marked enemy or its health badge to attack. The targets refresh as units move.
-4. With a Support Truck, tap a green-marked ally or its heart badge to heal. You can move beside the ally first.
-5. Moving Artillery starts cooldown immediately. If a follow-up is available, attack, heal, capture with eligible Infantry or choose Wait to finish the action.
+4. With a Support Truck, tap a green heart to heal. To transport Infantry, select **Load** and tap a purple-marked soldier. After cooldown, drive to the destination, select **Unload** and tap a purple arrow. **Back** exits targeting without spending AP.
+5. Moving Artillery starts cooldown immediately. If a follow-up is available, attack, use a truck action, capture with eligible Infantry or choose Wait to finish the action.
 6. Tap an empty red factory to produce units. On the minimap, white outlines mark team-colored factory squares and yellow tiles mark neutral cities.
 
 ### Camera Navigation

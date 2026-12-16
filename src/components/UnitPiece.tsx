@@ -6,6 +6,9 @@ import type { TargetAction, Unit } from '../types/game';
 import { bases, hubGeometry, hubPositions, movingParts, rotorGeometry, truckAxles, truckWheelGeometry, truckWheelRadius, unitGeometry } from './unitModels';
 
 export const FIGURE_Y = 0.125;
+export const targetColors: Record<TargetAction, string> = {
+  attack: '#ff173b', heal: '#00dc80', load: '#ac55ff', unload: '#ac55ff',
+};
 const SCALE = 0.86;
 const restAngle = { Infantry: 0.46, Tank: -0.54, Artillery: -0.29, Chopper: -0.4, 'Support Truck': -0.56 };
 
@@ -32,7 +35,7 @@ function Paint({ cooling, targetAction }: { cooling?: boolean; targetAction?: Ta
   return (
     <meshPhongMaterial
       vertexColors color={[brightness, brightness, brightness]} specular="#535867" shininess={26}
-      emissive={targetAction === 'heal' ? '#04fc8c' : targetAction ? '#ff233e' : '#000000'} emissiveIntensity={0.11}
+      emissive={targetAction ? targetColors[targetAction] : '#000000'} emissiveIntensity={0.11}
     />
   );
 }
@@ -95,7 +98,7 @@ export function UnitModel({ unit, cooling, targetAction, events, move }: UnitMod
     <group ref={figure}>
       <group scale={[mirror * SCALE, SCALE, SCALE]}>
         <group rotation-y={restAngle[type]}>
-          <mesh geometry={unitGeometry(type, player, !!move)} {...events}>
+          <mesh geometry={unitGeometry(type, player, !!move, !!unit.passenger)} {...events}>
             <Paint cooling={cooling} targetAction={targetAction} />
           </mesh>
           {move && (
@@ -157,7 +160,7 @@ export function UnitPiece({ unit, selected, targetAction, hovered, cooling, move
         {(inspect || targetAction) && (
           <mesh rotation={[-Math.PI / 2, 0, 0]} position-y={0.02}>
             <ringGeometry args={[0.412, targetAction ? 0.52 : 0.464, 48]} />
-            <meshBasicMaterial color={targetAction === 'heal' ? '#00dc80' : targetAction ? '#ff173b' : selected ? '#ffdf45' : '#fff'} />
+            <meshBasicMaterial color={targetAction ? targetColors[targetAction] : selected ? '#ffdf45' : '#fff'} />
           </mesh>
         )}
         {targetAction && (

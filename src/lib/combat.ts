@@ -10,8 +10,11 @@ export const calculateDamage = (attacker: Unit, defender: Unit, defenderTerrain:
 
 export const countPlayerUnits = (grid: Tile[][], player: 'Red' | 'Blue'): number => {
   let count = 0;
-  for (let y = 0; y < GRID_SIZE; y++)
-    for (let x = 0; x < GRID_SIZE; x++)
-      if (grid[y]?.[x]?.unit?.player === player) count++;
+  for (let y = 0; y < GRID_SIZE; y++) {
+    for (let x = 0; x < GRID_SIZE; x++) {
+      const unit = grid[y]?.[x]?.unit;
+      if (unit?.player === player) count += unit.passenger ? 2 : 1;
+    }
+  }
   return count;
 };

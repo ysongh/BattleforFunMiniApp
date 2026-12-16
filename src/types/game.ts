@@ -1,5 +1,5 @@
 export type UnitType = 'Infantry' | 'Tank' | 'Artillery' | 'Chopper' | 'Support Truck';
-export type TargetAction = 'attack' | 'heal';
+export type TargetAction = 'attack' | 'heal' | 'load' | 'unload';
 export type TerrainType = 'Plain' | 'Mountain' | 'Forest' | 'City' | 'Road' | 'Water';
 export type Player = 'Red' | 'Blue';
 
@@ -25,6 +25,8 @@ export interface Unit {
   attackRange: number;
   position: [number, number];
   player: Player;
+  // Embarked Infantry has no independent tile. Its cooldown stays keyed by ID.
+  passenger?: Omit<Unit, 'position' | 'passenger'>;
 }
 
 export interface Tile {

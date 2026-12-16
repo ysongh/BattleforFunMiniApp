@@ -5,9 +5,9 @@ import type { UnitType, Player, City, Unit, Tile, TargetAction } from '../types/
 import { computeAIAction } from '../lib/ai';
 import { calculateDamage, countPlayerUnits } from '../lib/combat';
 import { GRID_SIZE, setGridSize, COOLDOWN_DURATION, AP_REGEN_INTERVAL, AI_ACTION_INTERVAL, MAX_AP, UNIT_COSTS, HEAL_AMOUNT, HEAL_RANGE } from '../lib/constants';
-import { planMovement, generateInitialGrid, calculateMovementRange as calcMovementRange, calculateAttackRange as calcAttackRange } from '../lib/grid';
+import { planMovement, generateInitialGrid, vacateTile, calculateMovementRange as calcMovementRange, calculateAttackRange as calcAttackRange } from '../lib/grid';
 import { createUnit } from '../lib/units';
-import { healTargets, healUnit } from '../lib/support';
+import { healTargets, healUnit, transportTargets, transportUnit } from '../lib/support';
 import { useUnitMoves } from '../components/useUnitMoves';
 import GameBoard3D from '../components/GameBoard3D';
 import MinimapOverlay from '../components/MinimapOverlay';
@@ -25,6 +25,8 @@ import {
   IconHelicopter,
   IconTruck,
   IconHeartPlus,
+  IconUserPlus,
+  IconUserMinus,
   IconPlayerTrackNext,
   IconRobot,
   IconBolt,
@@ -103,7 +105,7 @@ const Game = () => {
   const [grid, setGrid] = useState<Tile[][]>([]);
   const { moves, animateMove, finishMove } = useUnitMoves();
   const [selection, setSelection] = useState<{
-    unitId: string; x: number; y: number; justMoved: boolean;
+    unitId: string; x: number; y: number; justMoved: boolean; transport?: boolean;
   } | null>(null);
   const [gameStatus, setGameStatus] = useState<string>('Select a unit to act');
   const [resources, setResources] = useState<Record<Player, number>>({ Red: 1000, Blue: 1000 });
@@ -123,12 +125,18 @@ const Game = () => {
   const justMoved = !!selectedUnit && !!selection?.justMoved;
   const traveling = !!selectedUnit && !!moves[selectedUnit.id];
   const captureCity = selectedUnit && !traveling ? capturableCity(selectedTile) : null;
-  const movementRange = useMemo(
-    () => selectedUnit && !justMoved ? calcMovementRange(selectedUnit, grid) : [],
-    [selectedUnit, justMoved, grid],
-  );
   const supporting = selectedUnit?.type === 'Support Truck';
-  const targets = selectedUnit && !traveling ? unitTargets(selectedUnit, grid) : new Map<string, TargetAction>();
+  const choosingTransport = supporting && !!selection?.transport;
+  const passenger = selectedUnit?.passenger;
+  const transportAction = passenger ? 'unload' : 'load';
+  const transportTiles = supporting && !traveling ? transportTargets(selectedUnit, grid) : [];
+  const movementRange = useMemo(
+    () => selectedUnit && !justMoved && !choosingTransport ? calcMovementRange(selectedUnit, grid) : [],
+    [selectedUnit, justMoved, choosingTransport, grid],
+  );
+  const targets = choosingTransport
+    ? new Map<string, TargetAction>(transportTiles.map(pos => [pos.join(','), transportAction]))
+    : selectedUnit && !traveling ? unitTargets(selectedUnit, grid) : new Map<string, TargetAction>();
 
   // Factory menu state: shown when clicking an owned city with no unit
   const [factoryMenu, setFactoryMenu] = useState<{ x: number; y: number } | null>(null);
@@ -234,6 +242,14 @@ const Game = () => {
       return;
     }
 
+    if (action.type === 'load' || action.type === 'unload') {
+      animateMove(action.unit, action.path);
+      setGrid(action.newGrid);
+      setGameStatus(action.type === 'load' ? 'AI picked up Infantry' : 'AI unloaded Infantry');
+      playMove(isMuted);
+      return;
+    }
+
     if (action.type === 'attack') {
       const target = gridRef.current[action.targetY][action.targetX].unit;
       if (target) finishMove(target.id);
@@ -265,7 +281,9 @@ const Game = () => {
       }
 
       if (!didCounter) {
-        setGameStatus(`AI ${action.unit.type} attacked!`);
+        setGameStatus(!defenderAfter && target?.passenger
+          ? 'Truck and passenger lost'
+          : `AI ${action.unit.type} attacked!`);
       }
 
       setGrid(action.newGrid);
@@ -413,7 +431,9 @@ const Game = () => {
     setSelection({ unitId: unit.id, x, y, justMoved: false });
     playSelect(isMuted);
     if (unit.type === 'Support Truck') {
-      setGameStatus(healTargets(unit, grid).length ? 'Tap a green ally to heal' : 'Move beside a damaged ally');
+      if (unit.passenger) setGameStatus(`Infantry aboard · ${unit.passenger.health} HP`);
+      else if (healTargets(unit, grid).length) setGameStatus('Tap a green ally to heal');
+      else setGameStatus(transportTargets(unit, grid).length ? 'Infantry ready to board' : 'Move beside Infantry or a hurt ally');
     } else {
       setGameStatus(unit.type === 'Artillery' ? 'Artillery can move or attack' : `${unit.type} selected`);
     }
@@ -442,16 +462,21 @@ const Game = () => {
       return;
     }
 
-    // Movement
+    // Boarding and unloading are explicit orders. Empty drop tiles are also legal moves.
+    const action = targets.get(`${x},${y}`);
+    if (choosingTransport) {
+      if (action === 'load' || action === 'unload') handleSupport(selectedUnit, x, y, action);
+      return;
+    }
+
     if (movementRange.some(([mx, my]) => mx === x && my === y)) {
       moveUnit(selectedUnit, x, y);
       return;
     }
 
     // Healing takes priority over changing selection to another friendly unit.
-    const action = targets.get(`${x},${y}`);
     if (action === 'heal') {
-      handleHeal(selectedUnit, x, y);
+      handleSupport(selectedUnit, x, y, action);
       return;
     }
     if (action === 'attack') {
@@ -491,14 +516,7 @@ const Game = () => {
     playMove(isMuted);
     animateMove(current, path);
     const updatedGrid = grid.map(row => row.slice());
-    const oldTile = grid[oldY][oldX];
-    updatedGrid[oldY][oldX] = { ...oldTile, unit: null };
-    if (oldTile.terrain.isCity) {
-      const city = oldTile.terrain as City;
-      if (city.owner !== unit.player && city.captureProgress > 0) {
-        updatedGrid[oldY][oldX].terrain = { ...city, captureProgress: 0 } as City;
-      }
-    }
+    updatedGrid[oldY][oldX] = vacateTile(grid[oldY][oldX]);
 
     const updatedUnit = { ...current, position: [x, y] as [number, number] };
     updatedGrid[y][x] = { ...grid[y][x], unit: updatedUnit };
@@ -509,7 +527,7 @@ const Game = () => {
 
     // Artillery commits its entire action to movement, even if a target is in range.
     const canFollowUp = unit.type !== 'Artillery' && unitTargets(updatedUnit, updatedGrid).size > 0;
-    if (canFollowUp || capturableCity(updatedGrid[y][x])) {
+    if (canFollowUp || transportTargets(updatedUnit, updatedGrid).length || capturableCity(updatedGrid[y][x])) {
       setSelection({ unitId: unit.id, x, y, justMoved: true });
       return;
     }
@@ -519,17 +537,23 @@ const Game = () => {
     setUnitCooldowns(prev => ({ ...prev, [unit.id]: Date.now() + COOLDOWN_DURATION }));
   };
 
-  const handleHeal = (truck: Unit, x: number, y: number) => {
+  const handleSupport = (truck: Unit, x: number, y: number, action: Exclude<TargetAction, 'attack'>) => {
     if (!justMoved && actionPoints.Red <= 0) return;
-    const result = healUnit(truck, grid, x, y);
+    const result = action === 'heal' ? healUnit(truck, grid, x, y) : transportUnit(truck, grid, x, y);
     if (!result) return;
 
     setGrid(result.newGrid);
     if (!justMoved) setActionPoints(prev => ({ ...prev, Red: prev.Red - 1 }));
     setUnitCooldowns(prev => ({ ...prev, [truck.id]: Date.now() + COOLDOWN_DURATION }));
     setSelection(null);
-    setGameStatus(`${result.target.type} healed +${result.amount} HP`);
-    playHeal(isMuted);
+    if ('amount' in result) {
+      setGameStatus(`${result.target.type} healed +${result.amount} HP`);
+      playHeal(isMuted);
+    } else {
+      if (result.type === 'load') finishMove(result.passenger.id);
+      setGameStatus(`Infantry ${result.type === 'load' ? 'aboard' : 'unloaded'} · ${result.passenger.health} HP`);
+      playMove(isMuted);
+    }
   };
 
   // --- Capture ---
@@ -633,7 +657,7 @@ const Game = () => {
     if (updatedDefender.health <= 0) {
       updatedGrid[y][x] = { ...grid[y][x], unit: null };
       setTimeout(() => playDestroyed(isMuted), 450);
-      setGameStatus(`${defender.type} destroyed!`);
+      setGameStatus(defender.passenger ? 'Enemy truck and passenger lost' : `${defender.type} destroyed!`);
     } else {
       updatedGrid[y][x] = { ...grid[y][x], unit: updatedDefender };
       setTimeout(() => playImpact(isMuted), 450);
@@ -895,7 +919,9 @@ const Game = () => {
 
           <div className="pointer-events-none absolute left-3 top-3 z-20 max-w-[calc(100%-7rem)] rounded-lg border border-white/15 bg-slate-950/78 px-3 py-2 shadow-xl backdrop-blur-md sm:max-w-sm">
             <p className="text-[8px] font-black uppercase tracking-[0.16em] text-cyan-300">Command feed</p>
-            <p className="mt-0.5 truncate text-xs font-bold text-white">{gameStatus}</p>
+            <p className="mt-0.5 truncate text-xs font-bold text-white">
+              {choosingTransport ? (passenger ? 'Choose a drop-off tile' : 'Choose Infantry to board') : gameStatus}
+            </p>
           </div>
 
           <div className="pointer-events-none absolute right-3 top-3 z-20 hidden items-center gap-2 rounded-lg border border-white/15 bg-slate-950/78 px-3 py-2 text-[10px] font-bold text-slate-200 shadow-xl backdrop-blur-md sm:flex">
@@ -906,17 +932,25 @@ const Game = () => {
           <MinimapOverlay grid={grid} moves={moves} />
 
           {/* Keep the battlefield interactive while choosing an order. */}
-          {selectedUnit && !traveling && (justMoved || captureCity || targets.size > 0) && (
+          {selectedUnit && !traveling && (justMoved || captureCity || targets.size > 0 || transportTiles.length > 0 || choosingTransport || passenger) && (
             <section
               aria-labelledby="action-menu-heading"
               className="absolute bottom-3 right-3 z-20 max-w-[calc(100%-9rem)] rounded-xl border border-white/15 bg-slate-950/90 p-2 shadow-xl backdrop-blur-md sm:left-3 sm:right-auto sm:max-w-[calc(100%-12rem)]"
             >
               <p id="action-menu-heading" className="flex items-center gap-1.5 px-1 pb-2 text-xs font-bold text-white">
-                {supporting && targets.size > 0 ? (
+                {choosingTransport ? (
+                  <span className="text-violet-200">
+                    {!transportTiles.length ? 'No targets available' : passenger ? 'Tap a purple tile to unload' : 'Tap purple Infantry to board'}
+                  </span>
+                ) : supporting && targets.size > 0 ? (
                   <>
                     <IconHeartPlus size={15} className="shrink-0 text-emerald-300" aria-hidden="true" />
                     Tap a green ally to heal
                   </>
+                ) : supporting && passenger ? (
+                  <span className="text-violet-200">{transportTiles.length ? `Infantry aboard · ${passenger.health} HP` : 'No open land nearby'}</span>
+                ) : supporting && transportTiles.length > 0 ? (
+                  <span className="text-violet-200">Infantry ready to board</span>
                 ) : targets.size > 0 ? (
                   <>
                     <IconTarget size={15} className="shrink-0 text-rose-400" aria-hidden="true" />
@@ -927,6 +961,17 @@ const Game = () => {
                 ) : 'No targets in range'}
               </p>
               <div className="flex flex-wrap gap-1.5">
+                {supporting && (transportTiles.length > 0 || choosingTransport) && (
+                  <button
+                    type="button"
+                    className="focus-ring flex min-h-10 flex-1 items-center justify-center gap-1 rounded-lg bg-violet-300 px-2 text-xs font-black text-violet-950 hover:bg-violet-200"
+                    onClick={() => setSelection(prev => prev && { ...prev, transport: !prev.transport })}
+                  >
+                    {choosingTransport ? <IconArrowLeft size={15} aria-hidden="true" />
+                      : passenger ? <IconUserMinus size={15} aria-hidden="true" /> : <IconUserPlus size={15} aria-hidden="true" />}
+                    {choosingTransport ? 'Back' : passenger ? 'Unload' : 'Load'}
+                  </button>
+                )}
                 {captureCity && (
                   <button
                     type="button"
@@ -1022,9 +1067,16 @@ const Game = () => {
                 </div>
 
                 {supporting && (
-                  <p className="mt-3 rounded-lg border border-emerald-400/20 bg-emerald-400/10 p-2 text-xs leading-5 text-emerald-200">
-                    Move and heal one adjacent ally for 1 AP. Restores up to {HEAL_AMOUNT} HP. Cannot attack.
-                  </p>
+                  <div className="mt-3 space-y-2 text-[11px] leading-4">
+                    <div className="rounded-lg border border-violet-400/25 bg-violet-400/10 p-2 text-violet-200">
+                      <p className="flex items-center justify-between font-bold">
+                        <span>{passenger ? `Infantry · ${passenger.health} HP` : 'Infantry seat'}</span>
+                        <span>{passenger ? '1 / 1' : '0 / 1'}</span>
+                      </p>
+                      <p className="mt-1">{passenger ? 'The passenger is lost if the truck is destroyed.' : 'Load adjacent Infantry. Unload on open land beside the truck.'}</p>
+                    </div>
+                    <p className="text-slate-300">Move and choose one action for 1 AP. Heal up to {HEAL_AMOUNT} HP, load or unload. Cannot attack.</p>
+                  </div>
                 )}
 
                 {selectedCooldown > 0 && (
@@ -1066,7 +1118,7 @@ const Game = () => {
                 'Select a Red unit on the battlefield.',
                 'Move on blue tiles. Tap a red target to attack.',
                 'Artillery can move or attack once per cooldown.',
-                'Use a Support Truck to heal a green-marked ally.',
+                'Trucks heal green allies. Choose Load or Unload for purple targets.',
                 'Capture cities. Tap an empty red factory to build units.',
               ].map((instruction, index) => (
                 <li key={instruction} className="flex gap-2.5 text-[10px] leading-4 text-slate-400">
@@ -1077,7 +1129,7 @@ const Game = () => {
             </ol>
 
             <p className="mt-4 border-t border-slate-700/60 pt-3 text-[10px] leading-4 text-slate-500">
-              A move and follow-up attack or heal cost 1 AP total. Units recharge in {COOLDOWN_DURATION / 1000}s.
+              A move and follow-up attack or truck action cost 1 AP total. Units recharge in {COOLDOWN_DURATION / 1000}s.
               Both teams recover 1 AP every {AP_REGEN_INTERVAL / 1000}s.
             </p>
 

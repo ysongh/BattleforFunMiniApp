@@ -1,4 +1,4 @@
-import { IconHeartPlus, IconTarget } from '@tabler/icons-react';
+import { IconArrowDown, IconHeartPlus, IconTarget, IconUserPlus } from '@tabler/icons-react';
 import { useFrame } from '@react-three/fiber';
 import { type RefObject, useEffect, useRef, useState } from 'react';
 import { Vector3 } from 'three';
@@ -7,6 +7,13 @@ import { healAmount } from '../lib/support';
 import type { City, TargetAction, Tile, Unit } from '../types/game';
 
 export type GaugeAnchors = Map<HTMLDivElement, [number, number]>;
+
+const badges = {
+  attack: { label: 'Attack', Icon: IconTarget, size: 10 },
+  heal: { label: 'Heal', Icon: IconHeartPlus, size: 12 },
+  load: { label: 'Load', Icon: IconUserPlus, size: 13 },
+  unload: { label: 'Unload', Icon: IconArrowDown, size: 16 },
+};
 
 interface GaugeProps {
   anchors: RefObject<GaugeAnchors>;
@@ -40,17 +47,19 @@ export function UnitGauges({
 }: GaugeProps) {
   return grid.flatMap(row => row.map(({ unit, position, terrain }) => {
     const capture = terrain.isCity ? (terrain as City).captureProgress : 0;
-    if (!unit && !capture) return null;
+    const target = targets.get(position.join(','));
+    if (!unit && !capture && !target) return null;
     const health = unit?.health ?? 0;
     const color = health > 55 ? '#52f6b0' : health > 25 ? '#ffc457' : '#ff556b';
     const seconds = unit ? Math.ceil(((cooldowns[unit.id] ?? 0) - now) / 1000) : 0;
     const [x, y] = position;
-    const target = unit && targets.get(position.join(','));
+    const badge = target && badges[target];
     const healing = target === 'heal';
     const gain = unit && healing ? healAmount(unit) : 0;
-    // Keep the truck's gauge compact between adjacent heal buttons.
-    const choosingHeal = unit?.type === 'Support Truck' && selectedUnit?.id === unit.id && targets.size > 0;
-    const inspect = unit && !target && !choosingHeal && !moves?.[unit.id] && (selectedUnit?.id === unit.id || hoveredTile === position.join(','));
+    const location = `at ${x + 1}, ${y + 1}`;
+    const aboard = unit?.passenger ? `, Infantry aboard, ${unit.passenger.health} HP` : '';
+    const choosing = unit?.type === 'Support Truck' && selectedUnit?.id === unit.id && targets.size > 0;
+    const inspect = unit && !target && !choosing && !moves?.[unit.id] && (selectedUnit?.id === unit.id || hoveredTile === position.join(','));
     return (
       <div
         key={unit?.id ?? position.join(',')}
@@ -62,21 +71,24 @@ export function UnitGauges({
         className="unit-gauge"
         data-inspect={inspect || undefined}
         data-target={target ?? undefined}
-        aria-label={unit ? `${unit.player} ${unit.type}, ${health} HP${seconds > 0 ? `, ${seconds}s cooldown` : ''}` : 'City'}
+        aria-label={unit ? `${unit.player} ${unit.type}, ${health} HP${seconds > 0 ? `, ${seconds}s cooldown` : ''}${aboard}` : terrain.type}
       >
-        {target && (
+        {badge && (
           <button
             type="button"
             className="target-badge"
-            aria-label={`${healing ? 'Heal' : 'Attack'} ${unit.type} at ${x + 1}, ${y + 1}, ${health} HP${healing ? `, restore ${gain} HP` : ''}`}
+            aria-label={unit
+              ? `${badge.label} ${unit.type} ${location}, ${health} HP${healing ? `, restore ${gain} HP` : ''}${aboard}`
+              : `Unload Infantry on ${terrain.type} ${location}`}
             onClick={event => onTileClick(x, y, event.clientX, event.clientY)}
           >
-            {healing ? <IconHeartPlus size={12} stroke={3} aria-hidden="true" /> : <IconTarget size={10} stroke={3} aria-hidden="true" />}
-            {healing ? `+${gain}` : health}
+            <badge.Icon size={badge.size} stroke={3} aria-hidden="true" />
+            {unit && (healing ? `+${gain}` : health)}
           </button>
         )}
         {unit && <HealthGain health={health} />}
         {inspect && <span>{health} HP</span>}
+        {inspect && unit.passenger && <span className="col-span-full text-violet-200">1 aboard</span>}
         {unit && seconds > 0 && !moves?.[unit.id] && <span className="unit-cooldown">{seconds}s</span>}
         {unit && (
           <div className="unit-health">
@@ -108,9 +120,10 @@ export function PositionGauges({ anchors, grid, moves }: Pick<GaugeProps, 'ancho
       point.applyMatrix4(camera.projectionMatrix);
       // Move the bar to the side of the base if another figure stands directly in front.
       const front = grid[z + dz]?.[x + dx]?.unit;
-      const side = !move && front && elevation < 0.85 ? (front.player === 'Red' ? -0.32 : 0.32) : 0;
+      const drop = node.dataset.target === 'unload';
+      const side = !drop && !move && front && elevation < 0.85 ? (front.player === 'Red' ? -0.32 : 0.32) : 0;
       const left = Math.round((point.x + 1) * size.width / 2 + cell * side);
-      const offset = side ? 0.15 : node.hasAttribute('data-target') ? 0.43 : 0.3;
+      const offset = drop ? (front ? -0.16 : 0) : side ? 0.15 : node.hasAttribute('data-target') ? 0.43 : 0.3;
       const top = Math.round((1 - point.y) * size.height / 2 + cell * elevation * offset);
       const minScale = node.hasAttribute('data-inspect') ? 1 : 0.52;
       const scale = Math.min(1.2, Math.max(minScale, cell / 54)).toFixed(2);

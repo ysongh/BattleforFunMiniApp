@@ -1,15 +1,16 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { Link, useLocation } from 'react-router-dom';
-import type { UnitType, Player, City, Unit, Tile, TargetAction } from '../types/game';
+import type { AttackPreview, BoardTarget, UnitType, Player, City, Unit, Tile, TargetAction } from '../types/game';
 import { computeAIAction } from '../lib/ai';
-import { calculateDamage, countPlayerUnits } from '../lib/combat';
+import { applyAttack, countPlayerUnits, previewAttack } from '../lib/combat';
 import { GRID_SIZE, setGridSize, COOLDOWN_DURATION, AP_REGEN_INTERVAL, AI_ACTION_INTERVAL, MAX_AP, UNIT_COSTS, HEAL_AMOUNT, HEAL_RANGE } from '../lib/constants';
 import { planMovement, generateInitialGrid, vacateTile, calculateMovementRange as calcMovementRange, calculateAttackRange as calcAttackRange } from '../lib/grid';
 import { createUnit } from '../lib/units';
 import { healTargets, healUnit, transportTargets, transportUnit } from '../lib/support';
 import { useUnitMoves } from '../components/useUnitMoves';
 import GameBoard3D from '../components/GameBoard3D';
+import AttackPreviewPanel from '../components/AttackPreviewPanel';
 import MinimapOverlay from '../components/MinimapOverlay';
 import MapLibreBackdrop, { type MapLibreBackdropHandle } from '../components/MapLibreBackdrop';
 import { fetchRealTerrain } from '../lib/realMap';
@@ -86,9 +87,7 @@ function capturableCity(tile?: Tile) {
 }
 
 function unitTargets(unit: Unit, grid: Tile[][]) {
-  const action: TargetAction = unit.type === 'Support Truck' ? 'heal' : 'attack';
-  const positions = action === 'heal' ? healTargets(unit, grid) : calcAttackRange(unit, grid);
-  return new Map(positions.map(pos => [pos.join(','), action]));
+  return unit.type === 'Support Truck' ? healTargets(unit, grid) : calcAttackRange(unit, grid);
 }
 
 const Game = () => {
@@ -105,7 +104,7 @@ const Game = () => {
   const [grid, setGrid] = useState<Tile[][]>([]);
   const { moves, animateMove, finishMove } = useUnitMoves();
   const [selection, setSelection] = useState<{
-    unitId: string; x: number; y: number; justMoved: boolean; transport?: boolean;
+    unitId: string; x: number; y: number; justMoved: boolean; transport?: boolean; previewId?: string;
   } | null>(null);
   const [gameStatus, setGameStatus] = useState<string>('Select a unit to act');
   const [resources, setResources] = useState<Record<Player, number>>({ Red: 1000, Blue: 1000 });
@@ -134,9 +133,26 @@ const Game = () => {
     () => selectedUnit && !justMoved && !choosingTransport ? calcMovementRange(selectedUnit, grid) : [],
     [selectedUnit, justMoved, choosingTransport, grid],
   );
-  const targets = choosingTransport
-    ? new Map<string, TargetAction>(transportTiles.map(pos => [pos.join(','), transportAction]))
-    : selectedUnit && !traveling ? unitTargets(selectedUnit, grid) : new Map<string, TargetAction>();
+  const targets = new Map<string, BoardTarget>();
+  const previews: AttackPreview[] = [];
+  if (selectedUnit && !traveling) {
+    const positions = choosingTransport ? transportTiles : unitTargets(selectedUnit, grid);
+    for (const [x, y] of positions) {
+      const key = `${x},${y}`;
+      const defender = grid[y][x].unit;
+      if (supporting) {
+        targets.set(key, { action: choosingTransport ? transportAction : 'heal' });
+      } else if (defender) {
+        const preview = previewAttack(selectedUnit, defender, grid);
+        targets.set(key, { action: 'attack', preview });
+        previews.push(preview);
+      }
+    }
+  }
+  const activePreview = previews.find(p => p.defender.id === selection?.previewId) ?? previews[0];
+  const showPreview = (previewId: string) => {
+    setSelection(prev => prev && prev.previewId !== previewId ? { ...prev, previewId } : prev);
+  };
 
   // Factory menu state: shown when clicking an owned city with no unit
   const [factoryMenu, setFactoryMenu] = useState<{ x: number; y: number } | null>(null);
@@ -255,32 +271,17 @@ const Game = () => {
       if (target) finishMove(target.id);
       const defenderAfter = action.newGrid[action.targetY][action.targetX].unit;
 
-      // Counter-attack: if the Red defender survived and is close-range, it retaliates
-      let didCounter = false;
-      if (defenderAfter && defenderAfter.attackRange === 1) {
+      const didCounter = action.counterDamage > 0;
+      if (didCounter) {
         const [ax, ay] = action.unit.position;
-        const distance = Math.abs(action.targetX - ax) + Math.abs(action.targetY - ay);
-        if (distance <= 1) {
-          didCounter = true;
-          const attackerTerrain = action.newGrid[ay][ax].terrain;
-          const counterDamage = calculateDamage(defenderAfter, action.unit, attackerTerrain);
-          const blueUnit = action.newGrid[ay][ax].unit;
-          if (blueUnit) {
-            const newHealth = blueUnit.health - counterDamage;
-            if (newHealth <= 0) {
-              action.newGrid[ay][ax].unit = null;
-              setTimeout(() => { playCounterAttack(isMuted); setTimeout(() => playDestroyed(isMuted), 300); }, 600);
-              setGameStatus(`AI ${action.unit.type} attacked but was destroyed by counter-attack!`);
-            } else {
-              action.newGrid[ay][ax].unit = { ...blueUnit, health: newHealth };
-              setTimeout(() => playCounterAttack(isMuted), 600);
-              setGameStatus(`AI ${action.unit.type} attacked and took ${counterDamage} counter-damage!`);
-            }
-          }
+        if (!action.newGrid[ay][ax].unit) {
+          setTimeout(() => { playCounterAttack(isMuted); setTimeout(() => playDestroyed(isMuted), 300); }, 600);
+          setGameStatus(`AI ${action.unit.type} attacked but was destroyed by counter-attack!`);
+        } else {
+          setTimeout(() => playCounterAttack(isMuted), 600);
+          setGameStatus(`AI ${action.unit.type} attacked and took ${action.counterDamage} counter-damage!`);
         }
-      }
-
-      if (!didCounter) {
+      } else {
         setGameStatus(!defenderAfter && target?.passenger
           ? 'Truck and passenger lost'
           : `AI ${action.unit.type} attacked!`);
@@ -463,7 +464,8 @@ const Game = () => {
     }
 
     // Boarding and unloading are explicit orders. Empty drop tiles are also legal moves.
-    const action = targets.get(`${x},${y}`);
+    const target = targets.get(`${x},${y}`);
+    const action = target?.action;
     if (choosingTransport) {
       if (action === 'load' || action === 'unload') handleSupport(selectedUnit, x, y, action);
       return;
@@ -479,8 +481,8 @@ const Game = () => {
       handleSupport(selectedUnit, x, y, action);
       return;
     }
-    if (action === 'attack') {
-      attackUnit(selectedUnit, x, y);
+    if (target?.action === 'attack') {
+      attackUnit(target.preview);
       return;
     }
 
@@ -526,7 +528,7 @@ const Game = () => {
     setGameStatus(unit.type === 'Artillery' ? 'Artillery moved · Recharging' : `${unit.type} moved`);
 
     // Artillery commits its entire action to movement, even if a target is in range.
-    const canFollowUp = unit.type !== 'Artillery' && unitTargets(updatedUnit, updatedGrid).size > 0;
+    const canFollowUp = unit.type !== 'Artillery' && unitTargets(updatedUnit, updatedGrid).length > 0;
     if (canFollowUp || transportTargets(updatedUnit, updatedGrid).length || capturableCity(updatedGrid[y][x])) {
       setSelection({ unitId: unit.id, x, y, justMoved: true });
       return;
@@ -638,44 +640,27 @@ const Game = () => {
   };
 
   // A follow-up attack uses the AP already spent on movement.
-  const attackUnit = (attacker: Unit, x: number, y: number) => {
+  const attackUnit = (preview: AttackPreview) => {
     if (!justMoved && actionPoints.Red <= 0) {
       setGameStatus('No AP!');
       return;
     }
 
-    const defender = grid[y]?.[x]?.unit;
-    if (!defender || defender.player === attacker.player) return;
-    const updatedGrid = grid.map(row => row.slice());
+    const { attacker, defender, damage, counterDamage, defenderHP, attackerHP } = preview;
+    const updatedGrid = applyAttack(grid, preview);
+    const didCounter = counterDamage > 0;
     finishMove(defender.id);
-    const terrain = grid[y][x].terrain;
-    const damage = calculateDamage(attacker, defender, terrain);
-    const updatedDefender = { ...defender, health: defender.health - damage };
-
-    let didCounter = false;
     playAttack(isMuted);
-    if (updatedDefender.health <= 0) {
-      updatedGrid[y][x] = { ...grid[y][x], unit: null };
+    if (defenderHP <= 0) {
       setTimeout(() => playDestroyed(isMuted), 450);
       setGameStatus(defender.passenger ? 'Enemy truck and passenger lost' : `${defender.type} destroyed!`);
     } else {
-      updatedGrid[y][x] = { ...grid[y][x], unit: updatedDefender };
       setTimeout(() => playImpact(isMuted), 450);
-
-      // Counter-attack: close-range enemy strikes back based on its remaining health
-      const [ax, ay] = attacker.position;
-      const distance = Math.abs(x - ax) + Math.abs(y - ay);
-      if (updatedDefender.attackRange === 1 && distance <= 1) {
-        didCounter = true;
-        const attackerTerrain = grid[ay][ax].terrain;
-        const counterDamage = calculateDamage(updatedDefender, attacker, attackerTerrain);
-        const updatedAttacker = { ...attacker, health: attacker.health - counterDamage };
-        if (updatedAttacker.health <= 0) {
-          updatedGrid[ay][ax] = { ...grid[ay][ax], unit: null };
+      if (didCounter) {
+        if (attackerHP <= 0) {
           setTimeout(() => { playCounterAttack(isMuted); setTimeout(() => playDestroyed(isMuted), 300); }, 600);
           setGameStatus(`${defender.type} took ${damage} dmg and counter-attacked, destroying ${attacker.type}!`);
         } else {
-          updatedGrid[ay][ax] = { ...grid[ay][ax], unit: updatedAttacker };
           setTimeout(() => playCounterAttack(isMuted), 600);
           setGameStatus(`${defender.type} took ${damage} dmg and counter-attacked for ${counterDamage}!`);
         }
@@ -684,7 +669,7 @@ const Game = () => {
       }
     }
 
-    setAttackEvent({ attackerPos: attacker.position, defenderPos: [x, y], timestamp: performance.now(), hasCounter: didCounter });
+    setAttackEvent({ attackerPos: attacker.position, defenderPos: defender.position, timestamp: performance.now(), hasCounter: didCounter });
     setTimeout(() => setAttackEvent(null), didCounter ? 1400 : 800);
     setGrid(updatedGrid);
     if (!justMoved) setActionPoints(prev => ({ ...prev, Red: prev.Red - 1 }));
@@ -910,6 +895,8 @@ const Game = () => {
             selectedUnit={selectedUnit}
             movementRange={movementRange}
             targets={targets}
+            previewId={activePreview?.defender.id}
+            onPreview={showPreview}
             unitCooldowns={unitCooldowns}
             now={now}
             onTileClick={handleTileClick}
@@ -917,12 +904,16 @@ const Game = () => {
             mapBackdropRef={mapBackdropRef}
           />
 
-          <div className="pointer-events-none absolute left-3 top-3 z-20 max-w-[calc(100%-7rem)] rounded-lg border border-white/15 bg-slate-950/78 px-3 py-2 shadow-xl backdrop-blur-md sm:max-w-sm">
-            <p className="text-[8px] font-black uppercase tracking-[0.16em] text-cyan-300">Command feed</p>
-            <p className="mt-0.5 truncate text-xs font-bold text-white">
-              {choosingTransport ? (passenger ? 'Choose a drop-off tile' : 'Choose Infantry to board') : gameStatus}
-            </p>
-          </div>
+          {activePreview ? (
+            <AttackPreviewPanel previews={previews} active={activePreview} onPreview={showPreview} />
+          ) : (
+            <div className="pointer-events-none absolute left-3 top-3 z-20 max-w-[calc(100%-7rem)] rounded-lg border border-white/15 bg-slate-950/78 px-3 py-2 shadow-xl backdrop-blur-md sm:max-w-sm">
+              <p className="text-[8px] font-black uppercase tracking-[0.16em] text-cyan-300">Command feed</p>
+              <p className="mt-0.5 truncate text-xs font-bold text-white">
+                {choosingTransport ? (passenger ? 'Choose a drop-off tile' : 'Choose Infantry to board') : gameStatus}
+              </p>
+            </div>
+          )}
 
           <div className="pointer-events-none absolute right-3 top-3 z-20 hidden items-center gap-2 rounded-lg border border-white/15 bg-slate-950/78 px-3 py-2 text-[10px] font-bold text-slate-200 shadow-xl backdrop-blur-md sm:flex">
             <IconMapPin size={13} className="text-cyan-300" aria-hidden="true" />
@@ -954,7 +945,7 @@ const Game = () => {
                 ) : targets.size > 0 ? (
                   <>
                     <IconTarget size={15} className="shrink-0 text-rose-400" aria-hidden="true" />
-                    {justMoved ? 'Tap a red target' : 'Move or tap a red target'}
+                    {justMoved ? 'Tap a red target to attack' : 'Move or tap a red target'}
                   </>
                 ) : captureCity ? (
                   <span className="text-amber-200">Capture {captureCity.captureProgress}/20 (+{Math.floor(selectedUnit.health / 10)})</span>
@@ -1116,7 +1107,7 @@ const Game = () => {
             <ol className="mt-4 space-y-2.5">
               {[
                 'Select a Red unit on the battlefield.',
-                'Move on blue tiles. Tap a red target to attack.',
+                'Move on blue tiles. Red badges show damage. Tap a target to attack.',
                 'Artillery can move or attack once per cooldown.',
                 'Trucks heal green allies. Choose Load or Unload for purple targets.',
                 'Capture cities. Tap an empty red factory to build units.',

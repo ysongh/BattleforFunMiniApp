@@ -1,10 +1,10 @@
-import { IconArrowDown, IconHeartPlus, IconTarget, IconUserPlus } from '@tabler/icons-react';
+import { IconArrowDown, IconHeartPlus, IconSkull, IconTarget, IconUserPlus } from '@tabler/icons-react';
 import { useFrame } from '@react-three/fiber';
 import { type RefObject, useEffect, useRef, useState } from 'react';
 import { Vector3 } from 'three';
 import { type ActiveMoves, sampleMove } from '../lib/movement';
 import { healAmount } from '../lib/support';
-import type { City, TargetAction, Tile, Unit } from '../types/game';
+import type { AttackPreview, BoardTarget, City, Tile, Unit } from '../types/game';
 
 export type GaugeAnchors = Map<HTMLDivElement, [number, number]>;
 
@@ -19,12 +19,22 @@ interface GaugeProps {
   anchors: RefObject<GaugeAnchors>;
   grid: Tile[][];
   selectedUnit: Unit | null;
-  targets: ReadonlyMap<string, TargetAction>;
+  targets: ReadonlyMap<string, BoardTarget>;
+  previewId?: string;
+  onPreview: (unitId: string) => void;
   onTileClick: (x: number, y: number, screenX: number, screenY: number) => void;
   hoveredTile: string | null;
   cooldowns: Record<string, number>;
   moves?: ActiveMoves;
   now: number;
+}
+
+function describeAttack({ damage, defenderHP, counterDamage, attacker, attackerHP }: AttackPreview) {
+  const hit = defenderHP ? `${defenderHP} HP left` : 'destroyed';
+  const counter = counterDamage
+    ? `counterattack deals ${counterDamage} damage, your ${attacker.type} ${attackerHP ? `${attackerHP} HP left` : 'destroyed'}`
+    : 'no counterattack';
+  return `, ${damage} damage, ${hit}, ${counter}`;
 }
 
 function HealthGain({ health }: { health: number }) {
@@ -43,11 +53,14 @@ function HealthGain({ health }: { health: number }) {
 
 // Keep every label in the same React tree as the rest of the HUD.
 export function UnitGauges({
-  anchors, grid, selectedUnit, targets, onTileClick, hoveredTile, cooldowns, now, moves,
+  anchors, grid, selectedUnit, targets, previewId, onPreview, onTileClick, hoveredTile, cooldowns, now, moves,
 }: GaugeProps) {
   return grid.flatMap(row => row.map(({ unit, position, terrain }) => {
     const capture = terrain.isCity ? (terrain as City).captureProgress : 0;
-    const target = targets.get(position.join(','));
+    const order = targets.get(position.join(','));
+    const target = order?.action;
+    const preview = order?.action === 'attack' ? order.preview : undefined;
+    const showPreview = preview && (() => onPreview(preview.defender.id));
     if (!unit && !capture && !target) return null;
     const health = unit?.health ?? 0;
     const color = health > 55 ? '#52f6b0' : health > 25 ? '#ffc457' : '#ff556b';
@@ -58,7 +71,8 @@ export function UnitGauges({
     const gain = unit && healing ? healAmount(unit) : 0;
     const location = `at ${x + 1}, ${y + 1}`;
     const aboard = unit?.passenger ? `, Infantry aboard, ${unit.passenger.health} HP` : '';
-    const choosing = unit?.type === 'Support Truck' && selectedUnit?.id === unit.id && targets.size > 0;
+    // The action panel already shows the acting unit's HP. Leave room for nearby badges.
+    const choosing = selectedUnit?.id === unit?.id && targets.size > 0;
     const inspect = unit && !target && !choosing && !moves?.[unit.id] && (selectedUnit?.id === unit.id || hoveredTile === position.join(','));
     return (
       <div
@@ -71,6 +85,7 @@ export function UnitGauges({
         className="unit-gauge"
         data-inspect={inspect || undefined}
         data-target={target ?? undefined}
+        data-preview={(preview && preview.defender.id === previewId) || undefined}
         aria-label={unit ? `${unit.player} ${unit.type}, ${health} HP${seconds > 0 ? `, ${seconds}s cooldown` : ''}${aboard}` : terrain.type}
       >
         {badge && (
@@ -78,12 +93,16 @@ export function UnitGauges({
             type="button"
             className="target-badge"
             aria-label={unit
-              ? `${badge.label} ${unit.type} ${location}, ${health} HP${healing ? `, restore ${gain} HP` : ''}${aboard}`
+              ? `${badge.label} ${unit.type} ${location}, ${health} HP${healing ? `, restore ${gain} HP` : ''}${aboard}${preview ? describeAttack(preview) : ''}`
               : `Unload Infantry on ${terrain.type} ${location}`}
+            onPointerEnter={showPreview}
+            onFocus={showPreview}
             onClick={event => onTileClick(x, y, event.clientX, event.clientY)}
           >
-            <badge.Icon size={badge.size} stroke={3} aria-hidden="true" />
-            {unit && (healing ? `+${gain}` : health)}
+            {preview?.defenderHP === 0
+              ? <IconSkull size={12} stroke={2.5} aria-hidden="true" />
+              : <badge.Icon size={badge.size} stroke={3} aria-hidden="true" />}
+            {preview ? `−${preview.damage}` : unit && (healing ? `+${gain}` : health)}
           </button>
         )}
         {unit && <HealthGain health={health} />}
@@ -126,7 +145,7 @@ export function PositionGauges({ anchors, grid, moves }: Pick<GaugeProps, 'ancho
       const offset = drop ? (front ? -0.16 : 0) : side ? 0.15 : node.hasAttribute('data-target') ? 0.43 : 0.3;
       const top = Math.round((1 - point.y) * size.height / 2 + cell * elevation * offset);
       const minScale = node.hasAttribute('data-inspect') ? 1 : 0.52;
-      const scale = Math.min(1.2, Math.max(minScale, cell / 54)).toFixed(2);
+      const scale = Math.min(1.2, Math.max(minScale, cell / (node.dataset.target === 'attack' ? 46 : 54))).toFixed(2);
       node.style.transform = `translate3d(${left}px, ${top}px, 0) translate(-50%, -50%) scale(${scale})`;
       const hidden = point.z > 1 || point.z < -1;
       if (node.hidden !== hidden) node.hidden = hidden;

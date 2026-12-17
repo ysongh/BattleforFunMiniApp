@@ -28,7 +28,8 @@ BattleforFunMiniApp is a turn-based strategy game inspired by Advance Wars, buil
 - **Multiple Unit Types**: Infantry, Tanks, Artillery, Choppers and Support Trucks, each with distinct 3D shapes and stats. Choppers fly over every terrain (movement cost = 1 everywhere, including Water/Mountain).
 - Each miniature has a health bar at its base. Hover over a unit or select it to see exact HP. A countdown appears while the unit is recharging. The Unit intel panel shows the selected unit’s stats.
 - Both sides travel along terrain-aware routes. Infantry walk, tanks, artillery and trucks roll with dust trails, and choppers lift and bank. The base, health bar and minimap marker follow the same path.
-- Blue tiles mark movement options. A gold ring marks the selected unit. Attackable enemies have red rings and clickable red health badges. When a Support Truck is selected, injured allies in range have green rings and heart badges showing the HP they will recover. Load and Unload switch to purple markers for eligible Infantry or open land.
+- Blue tiles mark movement options. A gold ring marks the selected unit. Attackable enemies have red rings and clickable damage badges. A skull marks a lethal hit. When a Support Truck is selected, injured allies in range have green rings and heart badges showing the HP they will recover. Load and Unload switch to purple markers for eligible Infantry or open land.
+- **Attack preview** shows the selected target's HP after the hit and the attacker's HP after any counterattack. The preview replaces the command feed while targets are available. A cyan outline identifies the target being previewed.
 - **Hover Highlight**: Mousing over any tile shows a white semi-transparent overlay
 - **City Capture & Funds**: Infantry can capture neutral/enemy cities; capturing awards $1000
 - **Counter-Attack System**: Close-range enemies (Infantry, Tank) retaliate when attacked; damage uses the same formula as a normal attack. Counter-attacks apply symmetrically — both when the player attacks AI units and when the AI attacks player units
@@ -106,6 +107,8 @@ Artillery (`attackRange === 3`) never counter-attacks.
 
 4. **Unit Elimination**: Units with 0 HP are removed from the battlefield
 
+5. `previewAttack` computes the hit and retaliation using the terrain of each unit taking damage. `Game.tsx` derives previews from the live grid for all legal targets. Selecting a target for comparison changes only `selection.previewId`. An attack applies the clicked target's result through `applyAttack`. Run `node --test` for combat and support regression tests.
+
 ### Support Trucks
 
 Each team starts with one truck. An owned, empty city can produce another for $200 and 1 AP. A truck has 100 HP, 10 defense and 4 movement points. It cannot attack, counter-attack or heal itself.
@@ -152,10 +155,9 @@ Game.tsx: tryAIAction() (useCallback)
     ├── Choose a reachable destination and return its path for movement
     └── Returns { type: 'produce' | 'attack' | 'move' | 'heal' | 'load' | 'unload', unit, newGrid, ... } or null
 
-tryAIAction then applies counter-attack damage on top of newGrid before
-calling setGrid — so Red units retaliate against AI attacks just as they
-do against player attacks. On 'produce' actions it also deducts the unit
-cost from resources.Blue.
+computeAIAction uses previewAttack and applyAttack to include retaliation
+in newGrid. tryAIAction uses counterDamage for feedback and animations.
+On 'produce' actions it deducts the unit cost from resources.Blue.
 ```
 
 ### Difficulty Levels
@@ -193,6 +195,7 @@ Game.tsx (state, logic)
 │   │   ├── Projectile (second ball defender → attacker for counter-attacks)
 │   │   └── ImpactFlash × 1-2 (yellow plane burst at impact point; two shown when counter-attack occurs)
 │   └── UnitGauges (DOM overlay positioned by PositionGauges)
+├── AttackPreviewPanel.tsx (active target and counterattack)
 └── MinimapOverlay.tsx (unit position minimap)
 ```
 
@@ -317,12 +320,13 @@ src/
 │   ├── MovementTrail.tsx     # Vehicle dust particles
 │   ├── useUnitMoves.ts       # Per-unit animation lifetimes and reduced motion
 │   ├── UnitGauges.tsx        # Screen-space health bars and cooldowns
+│   ├── AttackPreviewPanel.tsx # Compare damage and return fire before attacking
 │   ├── LocationPicker.tsx    # Interactive MapLibre world map in the Lobby — click/drag marker or use presets
 │   ├── MapLibreBackdrop.tsx  # OSM raster map behind the 3D canvas; ResizeObserver init; setCamera() handle
 │   └── MinimapOverlay.tsx    # MapLibre minimap (terrain polygons + unit dots)
 ├── lib/
 │   ├── ai.ts                 # AI decision logic (computeAIAction)
-│   ├── combat.ts             # Damage calculation, win condition checks
+│   ├── combat.ts             # Attack preview, combat resolution, win condition checks
 │   ├── constants.ts          # Game constants, unit stats, terrain definitions; GRID_SIZE is a mutable `let` with setGridSize()
 │   ├── grid.ts               # Grid generation, movement/attack range, terrain helpers
 │   ├── movement.ts           # Path interpolation and travel timing
@@ -358,7 +362,7 @@ npm run dev
 
 1. **Select a Unit**: Click on one of your red units in the 3D scene
 2. **Move**: Click a blue-highlighted tile to move there
-3. Tap a red-marked enemy or its health badge to attack. The targets refresh as units move.
+3. Compare damage by hovering over an enemy, focusing a red badge with Tab or using the preview arrows. This costs no AP. Tap a red-marked enemy or its badge to attack immediately. The targets refresh as units move.
 4. With a Support Truck, tap a green heart to heal. To transport Infantry, select **Load** and tap a purple-marked soldier. After cooldown, drive to the destination, select **Unload** and tap a purple arrow. **Back** exits targeting without spending AP.
 5. Moving Artillery starts cooldown immediately. If a follow-up is available, attack, use a truck action, capture with eligible Infantry or choose Wait to finish the action.
 6. Tap an empty red factory to produce units. On the minimap, white outlines mark team-colored factory squares and yellow tiles mark neutral cities.
@@ -386,7 +390,9 @@ interface GameBoard3DProps {
   grid: Tile[][];
   selectedUnit: Unit | null;
   movementRange: [number, number][];
-  targets: ReadonlyMap<string, TargetAction>;
+  targets: ReadonlyMap<string, BoardTarget>;
+  previewId?: string;
+  onPreview: (unitId: string) => void;
   unitCooldowns: Record<string, number>;
   now: number;
   onTileClick: (x: number, y: number, screenX: number, screenY: number) => void;
@@ -452,7 +458,7 @@ useEffect(() => {
 ```typescript
 const [grid, setGrid] = useState<Tile[][]>([]);
 const [selection, setSelection] = useState<{
-  unitId: string; x: number; y: number; justMoved: boolean;
+  unitId: string; x: number; y: number; justMoved: boolean; transport?: boolean; previewId?: string;
 } | null>(null);
 const [actionPoints, setActionPoints] = useState<Record<Player, number>>({ Red: 5, Blue: 5 });
 const [unitCooldowns, setUnitCooldowns] = useState<Record<string, number>>({});

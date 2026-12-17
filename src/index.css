@@ -232,6 +232,24 @@ button,
   box-shadow: 0 0 0 2px #fff, 0 0 0 4px #ff173b;
 }
 
+.unit-gauge[data-target="attack"] {
+  font-size: 10px;
+}
+
+.unit-gauge[data-target][data-preview] {
+  z-index: 3;
+  background: #d60939;
+  box-shadow: 0 0 0 2px #fff, 0 0 0 4px #06e1ff, 0 3px 9px 3px #00182eaa;
+}
+
+.unit-gauge[data-preview]::after {
+  content: "";
+  position: absolute;
+  top: calc(100% + 3px);
+  border: 6px solid transparent;
+  border-top-color: #06e1ff;
+}
+
 .unit-gauge[data-target] .unit-health {
   grid-column: 1 / -1;
   width: 100%;

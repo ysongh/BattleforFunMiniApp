@@ -1,6 +1,6 @@
 import type { Unit, Tile, UnitType, City } from '../types/game';
 import { GRID_SIZE, HEAL_RANGE, UNIT_COSTS } from './constants';
-import { calculateDamage } from './combat';
+import { applyAttack, calculateDamage, previewAttack } from './combat';
 import { planMovement } from './grid';
 import { createUnit } from './units';
 import { healUnit, missingHealth, transportTargets, transportUnit } from './support';
@@ -19,6 +19,7 @@ type AIAction = {
   targetX: number;
   targetY: number;
   damage: number;
+  counterDamage: number;
   newGrid: Tile[][];
 } | {
   type: 'move';
@@ -240,15 +241,6 @@ export const computeAIAction = (ctx: AIContext): AIAction | null => {
 
   const { unit, x: ux, y: uy } = chosen;
 
-  // Deep copy grid for modification
-  const newGrid: Tile[][] = grid.map(row =>
-    row.map(tile => ({
-      ...tile,
-      unit: tile.unit ? { ...tile.unit } : null,
-      terrain: { ...tile.terrain },
-    }))
-  );
-
   // Try to attack first
   const attackTargets = redUnits.filter(red => {
     const dist = Math.abs(red.x - ux) + Math.abs(red.y - uy);
@@ -271,15 +263,11 @@ export const computeAIAction = (ctx: AIContext): AIAction | null => {
       target = attackTargets.reduce((w, t) => t.unit.health < w.unit.health ? t : w);
     }
 
-    const damage = calculateDamage(unit, target.unit, newGrid[target.y][target.x].terrain);
-    const newHealth = target.unit.health - damage;
-    if (newHealth <= 0) {
-      newGrid[target.y][target.x].unit = null;
-    } else {
-      newGrid[target.y][target.x].unit = { ...target.unit, health: newHealth };
-    }
-
-    return { type: 'attack', unit, targetX: target.x, targetY: target.y, damage, newGrid };
+    const preview = previewAttack(unit, target.unit, grid);
+    return {
+      type: 'attack', unit, targetX: target.x, targetY: target.y,
+      damage: preview.damage, counterDamage: preview.counterDamage, newGrid: applyAttack(grid, preview),
+    };
   }
 
   // No attack possible — move toward nearest enemy
@@ -303,8 +291,10 @@ export const computeAIAction = (ctx: AIContext): AIAction | null => {
     });
   }
 
-  newGrid[uy][ux].unit = null;
-  newGrid[bestPos[1]][bestPos[0]].unit = { ...unit, position: bestPos };
+  const newGrid = grid.map(row => row.slice());
+  const [x, y] = bestPos;
+  newGrid[uy][ux] = { ...grid[uy][ux], unit: null };
+  newGrid[y][x] = { ...grid[y][x], unit: { ...unit, position: bestPos } };
 
   return {
     type: 'move', unit, fromX: ux, fromY: uy, toX: bestPos[0], toY: bestPos[1],

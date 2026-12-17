@@ -2,7 +2,7 @@ import { useRef, useState, useEffect } from 'react';
 import { Canvas, useFrame, useThree, type ThreeEvent } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
 import * as THREE from 'three';
-import type { Tile, Unit, TerrainType, TargetAction } from '../types/game';
+import type { BoardTarget, Tile, Unit, TerrainType, TargetAction } from '../types/game';
 import type { MapLibreBackdropHandle } from './MapLibreBackdrop';
 import { type ActiveMoves, type UnitMove, sampleMove } from '../lib/movement';
 import { MovementTrail } from './MovementTrail';
@@ -332,7 +332,7 @@ interface GridSceneProps extends GameBoard3DProps {
 
 function GridScene({
   grid, selectedUnit, movementRange, targets, unitCooldowns, now,
-  onTileClick, attackEvent, mapBackdropRef, hoveredTile, setHoveredTile, moves = {},
+  onTileClick, onPreview, attackEvent, mapBackdropRef, hoveredTile, setHoveredTile, moves = {},
 }: GridSceneProps) {
   const moveSet = new Set(movementRange.map(([x, y]) => `${x},${y}`));
 
@@ -454,6 +454,7 @@ function GridScene({
           const [tx, ty] = tile.position;
           const key = `${tx},${ty}`;
           const unit = tile.unit;
+          const targetAction = targets.get(key)?.action;
           const isSel =
             !!selectedUnit &&
             selectedUnit.position[0] === tx &&
@@ -466,7 +467,7 @@ function GridScene({
               grid={grid}
               isSelected={isSel}
               isMovement={moveSet.has(key)}
-              targetAction={targets.get(key)}
+              targetAction={targetAction}
               isHovered={hoveredTile === key}
               cooling={!!unit && unitCooldowns[unit.id] > now}
               move={unit ? moves[unit.id] : undefined}
@@ -479,6 +480,7 @@ function GridScene({
               onPointerOver={(e: ThreeEvent<PointerEvent>) => {
                 e.stopPropagation();
                 setHoveredTile(key);
+                if (unit && targetAction === 'attack') onPreview(unit.id);
               }}
               onPointerOut={(e: ThreeEvent<PointerEvent>) => {
                 e.stopPropagation();
@@ -563,7 +565,9 @@ export interface GameBoard3DProps {
   grid: Tile[][];
   selectedUnit: Unit | null;
   movementRange: [number, number][];
-  targets: ReadonlyMap<string, TargetAction>;
+  targets: ReadonlyMap<string, BoardTarget>;
+  previewId?: string;
+  onPreview: (unitId: string) => void;
   unitCooldowns: Record<string, number>;
   now: number;
   onTileClick: (x: number, y: number, screenX: number, screenY: number) => void;
@@ -578,7 +582,7 @@ export default function GameBoard3D(props: GameBoard3DProps) {
 
   if (!props.grid.length) return null;
 
-  const overTarget = hoveredTile && props.targets.get(hoveredTile);
+  const overTarget = hoveredTile && props.targets.get(hoveredTile)?.action;
   const cursor = overTarget === 'attack' ? 'crosshair' : overTarget ? 'pointer' : undefined;
   const N = props.grid.length;
   const center = (N - 1) / 2;
@@ -612,6 +616,8 @@ export default function GameBoard3D(props: GameBoard3DProps) {
         grid={props.grid}
         selectedUnit={props.selectedUnit}
         targets={props.targets}
+        previewId={props.previewId}
+        onPreview={props.onPreview}
         onTileClick={props.onTileClick}
         hoveredTile={hoveredTile}
         moves={props.moves}

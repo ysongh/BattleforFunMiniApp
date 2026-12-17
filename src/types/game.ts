@@ -29,6 +29,19 @@ export interface Unit {
   passenger?: Omit<Unit, 'position' | 'passenger'>;
 }
 
+export interface AttackPreview {
+  attacker: Unit;
+  defender: Unit;
+  damage: number;
+  counterDamage: number;
+  defenderHP: number;
+  attackerHP: number;
+}
+
+export type BoardTarget =
+  | { action: 'attack'; preview: AttackPreview }
+  | { action: Exclude<TargetAction, 'attack'> };
+
 export interface Tile {
   position: [number, number];
   terrain: Terrain;

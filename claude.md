@@ -113,7 +113,9 @@ Artillery (`attackRange === 3`) never counter-attacks.
 
 Each team starts with one truck. An owned, empty city can produce another for $200 and 1 AP. A truck has 100 HP, 10 defense and 4 movement points. It cannot attack, counter-attack or heal itself.
 
-A truck may move first, then perform one action on a tile sharing an edge. Only the truck enters the 10-second cooldown. Both teams use the same rules in `src/lib/support.ts`.
+Select Infantry and tap a friendly truck marked **Board** to walk up and climb in. A stationary truck with an empty seat is eligible if the Infantry starts beside it or can reach an open tile sharing an edge with it. After a move, only adjacent trucks are eligible. Boarding uses the Infantry's action and starts its 10-second cooldown. A ready truck can drive immediately. Boarding leaves any existing truck cooldown unchanged.
+
+A truck may also move first, then perform one action on a tile sharing an edge. When the truck initiates the order, only the truck enters the 10-second cooldown. Both ways of boarding use the same passenger handling in `src/lib/support.ts`.
 
 - **Heal** restores up to 25 HP to one injured ally, capped at 100 HP. A loaded truck can still heal allies on the board.
 - **Load** takes one friendly Infantry off the board and resets any partial city capture on its old tile. The passenger keeps its ID, HP and cooldown. It counts toward the team total and cannot act or be targeted separately. Destroying the truck also removes the passenger.
@@ -133,7 +135,7 @@ A truck may move first, then perform one action on a tile sharing an edge. Only 
 ### AP & Cooldown System
 
 - **Max AP**: 10 per player
-- A move, stationary attack or truck action costs 1 AP. A follow-up attack, heal, load or unload is free, even when the move spends the last AP. Capturing a city costs 1 AP separately.
+- A move, stationary attack, boarding order or truck action costs 1 AP. A follow-up attack, boarding, heal, load or unload is free, even when the move spends the last AP. Capturing a city costs 1 AP separately.
 - **Cooldown**: Units lock for 10 seconds after any action
 - Both teams regain 1 AP every 10 seconds.
 
@@ -275,7 +277,7 @@ The board container in `Game.tsx` uses CSS stacking: `MapLibreBackdrop` at `posi
 
 ### Click Handling & Hover Hitbox
 
-Each tile’s invisible ground plane, raised scenery and unit share the same click and hover handlers. Clicking the top of a unit selects its tile even if a different tile is visible behind it. The factory menu uses the pointer position. The selected unit and its options are derived from the live grid. Each attack, heal, load or unload badge is a keyboard-accessible button that uses the same tile handler as the model.
+Each tile’s invisible ground plane, raised scenery and unit share the same click and hover handlers. Clicking the top of a unit selects its tile even if a different tile is visible behind it. The factory menu uses the pointer position. The selected unit and its options are derived from the live grid. Each attack, heal, board, load or unload badge is a keyboard-accessible button that uses the same tile handler as the model.
 
 Health bars and cooldown timers let pointer events reach the board. Target badges accept clicks and taps. `PositionGauges` projects each base into screen space every frame and moves its label to the side when another unit stands directly in front.
 
@@ -363,7 +365,7 @@ npm run dev
 1. **Select a Unit**: Click on one of your red units in the 3D scene
 2. **Move**: Click a blue-highlighted tile to move there
 3. Compare damage by hovering over an enemy, focusing a red badge with Tab or using the preview arrows. This costs no AP. Tap a red-marked enemy or its badge to attack immediately. The targets refresh as units move.
-4. With a Support Truck, tap a green heart to heal. To transport Infantry, select **Load** and tap a purple-marked soldier. After cooldown, drive to the destination, select **Unload** and tap a purple arrow. **Back** exits targeting without spending AP.
+4. Select Infantry and tap a purple **Board** badge or the truck itself. Alternatively, select a Support Truck, choose **Load** and tap an adjacent soldier. When the truck is ready, drive to the destination, select **Unload** and tap a purple arrow. **Back** exits targeting without spending AP. Trucks can also tap a green heart to heal.
 5. Moving Artillery starts cooldown immediately. If a follow-up is available, attack, use a truck action, capture with eligible Infantry or choose Wait to finish the action.
 6. Tap an empty red factory to produce units. On the minimap, white outlines mark team-colored factory squares and yellow tiles mark neutral cities.
 

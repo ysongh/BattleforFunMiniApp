@@ -269,7 +269,7 @@ button,
   box-shadow: 0 0 0 2px #fff, 0 0 0 4px #00dc80;
 }
 
-.unit-gauge:is([data-target="load"], [data-target="unload"]) {
+.unit-gauge:is([data-target="load"], [data-target="unload"], [data-target="board"]) {
   background: #652aba;
   box-shadow: 0 0 0 1.5px #fff, 0 2px 6px #31125899;
 }
@@ -279,7 +279,7 @@ button,
   border-radius: 50%;
 }
 
-.unit-gauge:is([data-target="load"], [data-target="unload"]):is(:hover, :focus-within) {
+.unit-gauge:is([data-target="load"], [data-target="unload"], [data-target="board"]):is(:hover, :focus-within) {
   background: #7835ce;
   box-shadow: 0 0 0 2px #fff, 0 0 0 4px #ac55ff;
 }

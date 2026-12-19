@@ -1,6 +1,6 @@
 import type { Tile, Unit } from '../types/game';
 import { HEAL_AMOUNT, HEAL_RANGE, UNIT_TYPES } from './constants';
-import { vacateTile } from './grid';
+import { planMovement, vacateTile } from './grid';
 
 export function missingHealth(unit: Unit) {
   return Math.max(0, UNIT_TYPES[unit.type].health - unit.health);
@@ -42,6 +42,48 @@ export function healUnit(truck: Unit, grid: Tile[][], x: number, y: number) {
 
 const directions = [[0, -1], [1, 0], [0, 1], [-1, 0]];
 
+// Boarding is an action from beside the truck. After moving, only the
+// Infantry's current tile can be used, just like a follow-up attack.
+export function boardingRoutes(infantry: Unit, grid: Tile[][], movement?: ReturnType<typeof planMovement>) {
+  const routes = new Map<Unit, [number, number][]>();
+  if (infantry.type !== 'Infantry' || infantry.health <= 0) return routes;
+  const stops = [infantry.position, ...(movement?.destinations ?? [])];
+  for (const stop of stops) {
+    const [x, y] = stop;
+    for (const [dx, dy] of directions) {
+      const truck = grid[y + dy]?.[x + dx]?.unit;
+      if (truck?.type !== 'Support Truck' || truck.player !== infantry.player || truck.passenger) continue;
+      const path = stop === infantry.position ? [stop] : movement?.pathTo(x, y);
+      if (!path?.length) continue;
+      const route = routes.get(truck);
+      if (!route || path.length + 1 < route.length) routes.set(truck, [...path, truck.position]);
+    }
+  }
+  return routes;
+}
+
+export function boardInfantry(infantry: Unit, grid: Tile[][], x: number, y: number, justMoved: boolean) {
+  const [ix, iy] = infantry.position;
+  const current = grid[iy]?.[ix]?.unit;
+  const truck = grid[y]?.[x]?.unit;
+  if (current?.id !== infantry.id || current.type !== 'Infantry' || truck?.type !== 'Support Truck') return null;
+  const movement = justMoved ? undefined : planMovement(current, grid);
+  const path = boardingRoutes(current, grid, movement).get(truck);
+  if (!path) return null;
+  return { type: 'board' as const, ...loadPassenger(truck, current, grid), path };
+}
+
+function loadPassenger(truck: Unit, infantry: Unit, grid: Tile[][]) {
+  const [tx, ty] = truck.position;
+  const { position: [x, y], ...passenger } = infantry;
+  const newGrid = grid.slice();
+  newGrid[ty] = grid[ty].slice();
+  if (y !== ty) newGrid[y] = grid[y].slice();
+  newGrid[ty][tx] = { ...grid[ty][tx], unit: { ...truck, passenger } };
+  newGrid[y][x] = vacateTile(grid[y][x]);
+  return { passenger, newGrid };
+}
+
 export function transportTargets(truck: Unit, grid: Tile[][]): [number, number][] {
   if (truck.type !== 'Support Truck') return [];
   const [x, y] = truck.position;
@@ -66,19 +108,16 @@ export function transportUnit(truck: Unit, grid: Tile[][], x: number, y: number)
   if (current?.id !== truck.id || current.passenger?.id !== truck.passenger?.id) return null;
   if (!transportTargets(current, grid).some(([px, py]) => px === x && py === y)) return null;
 
+  const tile = grid[y][x];
+  if (!current.passenger) {
+    return tile.unit ? { type: 'load' as const, ...loadPassenger(current, tile.unit, grid) } : null;
+  }
+
   const newGrid = grid.slice();
   newGrid[ty] = grid[ty].slice();
   if (y !== ty) newGrid[y] = grid[y].slice();
-  const tile = grid[y][x];
-  if (current.passenger) {
-    const { passenger, ...empty } = current;
-    newGrid[ty][tx] = { ...grid[ty][tx], unit: empty };
-    newGrid[y][x] = { ...tile, unit: { ...passenger, position: [x, y] } };
-    return { type: 'unload' as const, passenger, newGrid };
-  }
-  if (!tile.unit) return null;
-  const { position: _, ...passenger } = tile.unit;
-  newGrid[ty][tx] = { ...grid[ty][tx], unit: { ...current, passenger } };
-  newGrid[y][x] = vacateTile(tile);
-  return { type: 'load' as const, passenger, newGrid };
+  const { passenger, ...empty } = current;
+  newGrid[ty][tx] = { ...grid[ty][tx], unit: empty };
+  newGrid[y][x] = { ...tile, unit: { ...passenger, position: [x, y] } };
+  return { type: 'unload' as const, passenger, newGrid };
 }

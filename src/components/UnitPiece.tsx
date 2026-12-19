@@ -7,7 +7,7 @@ import { bases, hubGeometry, hubPositions, movingParts, rotorGeometry, truckAxle
 
 export const FIGURE_Y = 0.125;
 export const targetColors: Record<TargetAction, string> = {
-  attack: '#ff173b', heal: '#00dc80', load: '#ac55ff', unload: '#ac55ff',
+  attack: '#ff173b', heal: '#00dc80', load: '#ac55ff', unload: '#ac55ff', board: '#ac55ff',
 };
 const SCALE = 0.86;
 const restAngle = { Infantry: 0.46, Tank: -0.54, Artillery: -0.29, Chopper: -0.4, 'Support Truck': -0.56 };
@@ -128,6 +128,7 @@ export function UnitModel({ unit, cooling, targetAction, events, move }: UnitMod
 
 interface UnitPieceProps extends UnitEvents {
   unit: Unit;
+  boarding?: boolean;
   selected: boolean;
   targetAction?: TargetAction;
   hovered: boolean;
@@ -135,7 +136,7 @@ interface UnitPieceProps extends UnitEvents {
   move?: UnitMove;
 }
 
-export function UnitPiece({ unit, selected, targetAction, hovered, cooling, move, ...events }: UnitPieceProps) {
+export function UnitPiece({ unit, selected, targetAction, hovered, cooling, move, boarding, ...events }: UnitPieceProps) {
   const piece = useRef<THREE.Group>(null);
   const inspect = !move && (selected || hovered);
 
@@ -145,9 +146,11 @@ export function UnitPiece({ unit, selected, targetAction, hovered, cooling, move
 
   useFrame(() => {
     if (!move || !piece.current) return;
-    const { x, z } = sampleMove(move, performance.now());
+    const { x, z, distance } = sampleMove(move, performance.now());
     // The piece lives under its destination tile from the moment the move commits.
     piece.current.position.set(x - unit.position[0], 0, z - unit.position[1]);
+    // Tuck the passenger into the truck as the two bases meet.
+    if (boarding) piece.current.scale.setScalar(Math.min(1, (move.path.length - 1 - distance) * 1.6));
   });
 
   return (

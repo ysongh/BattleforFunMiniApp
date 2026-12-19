@@ -46,13 +46,14 @@ interface TileProps {
   isHovered: boolean;
   cooling: boolean;
   move?: UnitMove;
+  boardingMove?: UnitMove;
   onRoute: boolean;
   onClick: (e: ThreeEvent<MouseEvent>) => void;
   onPointerOver: (e: ThreeEvent<PointerEvent>) => void;
   onPointerOut: (e: ThreeEvent<PointerEvent>) => void;
 }
 
-function Tile3D({ tile, grid, isSelected, isMovement, targetAction, isHovered, cooling, move, onRoute, ...events }: TileProps) {
+function Tile3D({ tile, grid, isSelected, isMovement, targetAction, isHovered, cooling, move, boardingMove, onRoute, ...events }: TileProps) {
   const [gx, gy] = tile.position;
   const { unit, terrain } = tile;
   const scenery = terrainGeometry(tile, grid);
@@ -120,6 +121,17 @@ function Tile3D({ tile, grid, isSelected, isMovement, targetAction, isHovered, c
           hovered={isHovered}
           cooling={cooling}
           move={move}
+          {...events}
+        />
+      )}
+      {unit?.passenger && boardingMove && (
+        <UnitPiece
+          unit={{ ...unit.passenger, position: unit.position }}
+          move={boardingMove}
+          boarding
+          selected={false}
+          hovered={false}
+          cooling={false}
           {...events}
         />
       )}
@@ -471,6 +483,7 @@ function GridScene({
               isHovered={hoveredTile === key}
               cooling={!!unit && unitCooldowns[unit.id] > now}
               move={unit ? moves[unit.id] : undefined}
+              boardingMove={unit?.passenger ? moves[unit.passenger.id] : undefined}
               onRoute={routeTiles.has(key)}
               onClick={(e: ThreeEvent<MouseEvent>) => {
                 e.stopPropagation();

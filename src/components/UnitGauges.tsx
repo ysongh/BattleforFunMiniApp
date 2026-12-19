@@ -12,6 +12,7 @@ const badges = {
   attack: { label: 'Attack', Icon: IconTarget, size: 10 },
   heal: { label: 'Heal', Icon: IconHeartPlus, size: 12 },
   load: { label: 'Load', Icon: IconUserPlus, size: 13 },
+  board: { label: 'Board', Icon: IconUserPlus, size: 13 },
   unload: { label: 'Unload', Icon: IconArrowDown, size: 16 },
 };
 
@@ -102,7 +103,7 @@ export function UnitGauges({
             {preview?.defenderHP === 0
               ? <IconSkull size={12} stroke={2.5} aria-hidden="true" />
               : <badge.Icon size={badge.size} stroke={3} aria-hidden="true" />}
-            {preview ? `−${preview.damage}` : unit && (healing ? `+${gain}` : health)}
+            {target === 'board' ? 'Board' : preview ? `−${preview.damage}` : unit && (healing ? `+${gain}` : health)}
           </button>
         )}
         {unit && <HealthGain health={health} />}

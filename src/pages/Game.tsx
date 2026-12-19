@@ -5,9 +5,9 @@ import type { AttackPreview, BoardTarget, UnitType, Player, City, Unit, Tile, Ta
 import { computeAIAction } from '../lib/ai';
 import { applyAttack, countPlayerUnits, previewAttack } from '../lib/combat';
 import { GRID_SIZE, setGridSize, COOLDOWN_DURATION, AP_REGEN_INTERVAL, AI_ACTION_INTERVAL, MAX_AP, UNIT_COSTS, HEAL_AMOUNT, HEAL_RANGE } from '../lib/constants';
-import { planMovement, generateInitialGrid, vacateTile, calculateMovementRange as calcMovementRange, calculateAttackRange as calcAttackRange } from '../lib/grid';
+import { planMovement, generateInitialGrid, vacateTile, calculateAttackRange as calcAttackRange } from '../lib/grid';
 import { createUnit } from '../lib/units';
-import { healTargets, healUnit, transportTargets, transportUnit } from '../lib/support';
+import { boardingRoutes, boardInfantry, healTargets, healUnit, transportTargets, transportUnit } from '../lib/support';
 import { useUnitMoves } from '../components/useUnitMoves';
 import GameBoard3D from '../components/GameBoard3D';
 import AttackPreviewPanel from '../components/AttackPreviewPanel';
@@ -129,13 +129,22 @@ const Game = () => {
   const passenger = selectedUnit?.passenger;
   const transportAction = passenger ? 'unload' : 'load';
   const transportTiles = supporting && !traveling ? transportTargets(selectedUnit, grid) : [];
-  const movementRange = useMemo(
-    () => selectedUnit && !justMoved && !choosingTransport ? calcMovementRange(selectedUnit, grid) : [],
+  const movement = useMemo(
+    () => selectedUnit && !justMoved && !choosingTransport ? planMovement(selectedUnit, grid) : undefined,
     [selectedUnit, justMoved, choosingTransport, grid],
   );
+  const movementRange = movement?.destinations ?? [];
   const targets = new Map<string, BoardTarget>();
   const previews: AttackPreview[] = [];
+  let canBoard = false;
   if (selectedUnit && !traveling) {
+    if (selectedUnit.type === 'Infantry') {
+      for (const truck of boardingRoutes(selectedUnit, grid, movement).keys()) {
+        if (moves[truck.id]) continue;
+        targets.set(truck.position.join(','), { action: 'board' });
+        canBoard = true;
+      }
+    }
     const positions = choosingTransport ? transportTiles : unitTargets(selectedUnit, grid);
     for (const [x, y] of positions) {
       const key = `${x},${y}`;
@@ -432,6 +441,7 @@ const Game = () => {
     setSelection({ unitId: unit.id, x, y, justMoved: false });
     playSelect(isMuted);
     if (unit.type === 'Support Truck') {
+      if (unit.passenger && moves[unit.passenger.id]) finishMove(unit.passenger.id);
       if (unit.passenger) setGameStatus(`Infantry aboard · ${unit.passenger.health} HP`);
       else if (healTargets(unit, grid).length) setGameStatus('Tap a green ally to heal');
       else setGameStatus(transportTargets(unit, grid).length ? 'Infantry ready to board' : 'Move beside Infantry or a hurt ally');
@@ -463,7 +473,7 @@ const Game = () => {
       return;
     }
 
-    // Boarding and unloading are explicit orders. Empty drop tiles are also legal moves.
+    // Truck orders take priority over moves onto empty drop tiles.
     const target = targets.get(`${x},${y}`);
     const action = target?.action;
     if (choosingTransport) {
@@ -476,8 +486,8 @@ const Game = () => {
       return;
     }
 
-    // Healing takes priority over changing selection to another friendly unit.
-    if (action === 'heal') {
+    // A tap on a marked ally issues the order before switching selection.
+    if (action === 'heal' || action === 'board') {
       handleSupport(selectedUnit, x, y, action);
       return;
     }
@@ -486,9 +496,16 @@ const Game = () => {
       return;
     }
 
+    const clicked = grid[y][x].unit;
+    if (selectedUnit.type === 'Infantry' && clicked?.type === 'Support Truck' && clicked.player === selectedUnit.player) {
+      if (!justMoved) handleUnitSelect(x, y);
+      setGameStatus(clicked.passenger ? 'Truck full · Unload first' : moves[clicked.id] ? 'Truck still moving' : 'Truck out of reach');
+      return;
+    }
+
     // Keep the paid move active until a follow-up or Wait.
     if (justMoved) return;
-    if (grid[y][x].unit?.player === 'Red' && grid[y][x].unit?.id !== selectedUnit.id) {
+    if (clicked?.player === 'Red' && clicked.id !== selectedUnit.id) {
       handleUnitSelect(x, y);
       return;
     }
@@ -529,7 +546,8 @@ const Game = () => {
 
     // Artillery commits its entire action to movement, even if a target is in range.
     const canFollowUp = unit.type !== 'Artillery' && unitTargets(updatedUnit, updatedGrid).length > 0;
-    if (canFollowUp || transportTargets(updatedUnit, updatedGrid).length || capturableCity(updatedGrid[y][x])) {
+    const canTransport = boardingRoutes(updatedUnit, updatedGrid).size > 0 || transportTargets(updatedUnit, updatedGrid).length > 0;
+    if (canFollowUp || canTransport || capturableCity(updatedGrid[y][x])) {
       setSelection({ unitId: unit.id, x, y, justMoved: true });
       return;
     }
@@ -539,21 +557,26 @@ const Game = () => {
     setUnitCooldowns(prev => ({ ...prev, [unit.id]: Date.now() + COOLDOWN_DURATION }));
   };
 
-  const handleSupport = (truck: Unit, x: number, y: number, action: Exclude<TargetAction, 'attack'>) => {
+  const handleSupport = (unit: Unit, x: number, y: number, action: Exclude<TargetAction, 'attack'>) => {
     if (!justMoved && actionPoints.Red <= 0) return;
-    const result = action === 'heal' ? healUnit(truck, grid, x, y) : transportUnit(truck, grid, x, y);
-    if (!result) return;
+    const result = action === 'board' ? boardInfantry(unit, grid, x, y, justMoved)
+      : action === 'heal' ? healUnit(unit, grid, x, y) : transportUnit(unit, grid, x, y);
+    if (!result) {
+      setGameStatus('Target unavailable');
+      return;
+    }
 
     setGrid(result.newGrid);
     if (!justMoved) setActionPoints(prev => ({ ...prev, Red: prev.Red - 1 }));
-    setUnitCooldowns(prev => ({ ...prev, [truck.id]: Date.now() + COOLDOWN_DURATION }));
+    setUnitCooldowns(prev => ({ ...prev, [unit.id]: Date.now() + COOLDOWN_DURATION }));
     setSelection(null);
     if ('amount' in result) {
       setGameStatus(`${result.target.type} healed +${result.amount} HP`);
       playHeal(isMuted);
     } else {
-      if (result.type === 'load') finishMove(result.passenger.id);
-      setGameStatus(`Infantry ${result.type === 'load' ? 'aboard' : 'unloaded'} · ${result.passenger.health} HP`);
+      if (result.type === 'board') animateMove(unit, result.path);
+      else if (result.type === 'load') finishMove(result.passenger.id);
+      setGameStatus(`Infantry ${result.type === 'unload' ? 'unloaded' : 'aboard'} · ${result.passenger.health} HP`);
       playMove(isMuted);
     }
   };
@@ -942,7 +965,12 @@ const Game = () => {
                   <span className="text-violet-200">{transportTiles.length ? `Infantry aboard · ${passenger.health} HP` : 'No open land nearby'}</span>
                 ) : supporting && transportTiles.length > 0 ? (
                   <span className="text-violet-200">Infantry ready to board</span>
-                ) : targets.size > 0 ? (
+                ) : canBoard ? (
+                  <span className="flex items-center gap-1.5 text-violet-200">
+                    <IconUserPlus size={15} className="shrink-0" aria-hidden="true" />
+                    {previews.length ? 'Purple to board · Red to attack' : 'Tap a purple truck to board'}
+                  </span>
+                ) : previews.length > 0 ? (
                   <>
                     <IconTarget size={15} className="shrink-0 text-rose-400" aria-hidden="true" />
                     {justMoved ? 'Tap a red target to attack' : 'Move or tap a red target'}
@@ -1109,7 +1137,7 @@ const Game = () => {
                 'Select a Red unit on the battlefield.',
                 'Move on blue tiles. Red badges show damage. Tap a target to attack.',
                 'Artillery can move or attack once per cooldown.',
-                'Trucks heal green allies. Choose Load or Unload for purple targets.',
+                'Infantry can board purple trucks. Trucks can heal, load or unload.',
                 'Capture cities. Tap an empty red factory to build units.',
               ].map((instruction, index) => (
                 <li key={instruction} className="flex gap-2.5 text-[10px] leading-4 text-slate-400">

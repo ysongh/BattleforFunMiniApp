@@ -1,5 +1,4 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
-import { createPortal } from 'react-dom';
 import { Link, useLocation } from 'react-router-dom';
 import type { AttackPreview, BoardTarget, UnitType, Player, City, Unit, Tile, TargetAction } from '../types/game';
 import { computeAIAction } from '../lib/ai';
@@ -9,6 +8,7 @@ import { planMovement, generateInitialGrid, vacateTile, calculateAttackRange as 
 import { createUnit } from '../lib/units';
 import { boardingRoutes, boardInfantry, healTargets, healUnit, transportTargets, transportUnit } from '../lib/support';
 import { useUnitMoves } from '../components/useUnitMoves';
+import FactoryMenu from '../components/FactoryMenu';
 import GameBoard3D from '../components/GameBoard3D';
 import AttackPreviewPanel from '../components/AttackPreviewPanel';
 import MinimapOverlay from '../components/MinimapOverlay';
@@ -31,7 +31,6 @@ import {
   IconPlayerTrackNext,
   IconRobot,
   IconBolt,
-  IconBuildingFactory,
   IconArrowLeft,
   IconMapPin,
   IconMouse,
@@ -79,6 +78,10 @@ const APMeter = ({ player, value }: { player: Player; value: number }) => {
   );
 };
 
+
+function canProduce(tile?: Tile) {
+  return tile?.terrain.isCity && (tile.terrain as City).owner === 'Red' && !tile.unit;
+}
 
 function capturableCity(tile?: Tile) {
   if (tile?.unit?.type !== 'Infantry' || !tile.terrain.isCity) return null;
@@ -163,23 +166,14 @@ const Game = () => {
     setSelection(prev => prev && prev.previewId !== previewId ? { ...prev, previewId } : prev);
   };
 
-  // Factory menu state: shown when clicking an owned city with no unit
-  const [factoryMenu, setFactoryMenu] = useState<{ x: number; y: number } | null>(null);
-
-  // Screen position of the last tile click, used to position popup menus
-  const [menuAnchor, setMenuAnchor] = useState<{
-    left: number;
-    top: number;
-    openAbove: boolean;
-    isMobile: boolean;
+  const [factoryMenu, setFactoryMenu] = useState<{
+    x: number; y: number; screenX: number; screenY: number;
   } | null>(null);
 
-  const computeMenuAnchor = (screenX: number, screenY: number) => {
-    const isMobile = window.innerWidth < 640;
-    const openAbove = screenY > window.innerHeight / 2;
-    const safeLeft = Math.min(window.innerWidth - 124, Math.max(124, screenX));
-    setMenuAnchor({ left: safeLeft, top: screenY, openAbove, isMobile });
-  };
+  // The AI can occupy the factory while the player is comparing units.
+  useEffect(() => {
+    if (factoryMenu && !canProduce(grid[factoryMenu.y]?.[factoryMenu.x])) setFactoryMenu(null);
+  }, [factoryMenu, grid]);
 
   // AI state
   const [isAIEnabled, setIsAIEnabled] = useState(lobbyState?.isAIEnabled ?? false);
@@ -451,20 +445,12 @@ const Game = () => {
   };
 
   const handleTileClick = (x: number, y: number, screenX = window.innerWidth / 2, screenY = window.innerHeight / 2) => {
-    if (traveling || gameOverRef.current) return;
-    if (factoryMenu) { setFactoryMenu(null); return; } // Close factory menu on outside click
+    if (traveling || gameOverRef.current || factoryMenu) return;
 
     if (!selectedUnit) {
-      // Check if clicking an owned empty city → open factory
-      const tile = grid[y]?.[x];
-      if (tile?.terrain.isCity && !tile.unit) {
-        const city = tile.terrain as City;
-        if (city.owner === 'Red') {
-          computeMenuAnchor(screenX, screenY);
-          setFactoryMenu({ x, y });
-          setGameStatus('Select a unit to produce');
-          return;
-        }
+      if (canProduce(grid[y][x])) {
+        setFactoryMenu({ x, y, screenX, screenY });
+        return;
       }
 
       if (grid[y][x].unit?.player === 'Red') {
@@ -625,8 +611,9 @@ const Game = () => {
   // --- Factory: buy units on owned cities ---
 
   const handleBuyUnit = (unitType: UnitType) => {
-    if (!factoryMenu) return;
+    if (!factoryMenu || gameOverRef.current) return;
     const { x, y } = factoryMenu;
+    if (!canProduce(grid[y]?.[x])) return;
     const cost = UNIT_COSTS[unitType];
 
     if (resources.Red < cost) {
@@ -641,7 +628,8 @@ const Game = () => {
 
     const updatedGrid = [...grid];
     const newUnit = createUnit(unitType, [x, y], 'Red');
-    updatedGrid[y][x].unit = newUnit;
+    updatedGrid[y] = grid[y].slice();
+    updatedGrid[y][x] = { ...grid[y][x], unit: newUnit };
 
     setGrid(updatedGrid);
     setResources(prev => ({ ...prev, Red: prev.Red - cost }));
@@ -1169,58 +1157,16 @@ const Game = () => {
         </aside>
       </div>
 
-      {/* Factory menu portal */}
-      {factoryMenu && menuAnchor && createPortal(
-        <div
-          className="fixed z-[9999]"
-          style={menuAnchor.isMobile
-            ? { left: 12, right: 12, bottom: 12 }
-            : {
-                left: menuAnchor.left,
-                top: menuAnchor.top,
-                transform: menuAnchor.openAbove ? 'translate(-50%, -100%)' : 'translate(-50%, 8px)',
-              }}
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="factory-menu-heading"
-        >
-          <div
-            className="hud-panel w-full space-y-2 overflow-y-auto rounded-2xl p-3 shadow-2xl sm:w-60"
-            style={{ maxHeight: menuAnchor.isMobile ? 'calc(100dvh - 24px)'
-              : (menuAnchor.openAbove ? menuAnchor.top : window.innerHeight - menuAnchor.top) - 20 }}
-          >
-            <div className="mx-auto mb-1 h-1 w-9 rounded-full bg-slate-700 sm:hidden" />
-            <div className="flex items-center justify-between gap-3 pb-1">
-              <p id="factory-menu-heading" className="flex items-center gap-2 text-xs font-black text-white">
-                <IconBuildingFactory size={15} className="text-emerald-300" aria-hidden="true" /> Factory orders
-              </p>
-              <span className="text-[10px] font-bold tabular-nums text-emerald-300">${resources.Red.toLocaleString()}</span>
-            </div>
-            {(Object.keys(UNIT_COSTS) as UnitType[]).map(unitType => (
-              <button
-                key={unitType}
-                type="button"
-                className="focus-ring flex min-h-11 w-full items-center justify-between rounded-xl border border-slate-700/70 bg-slate-950/50 px-3 text-xs font-bold text-slate-100 transition hover:border-emerald-400/40 hover:bg-emerald-400/10 disabled:cursor-not-allowed disabled:opacity-35"
-                onClick={() => handleBuyUnit(unitType)}
-                disabled={resources.Red < UNIT_COSTS[unitType] || actionPoints.Red <= 0}
-              >
-                <span className="flex items-center gap-1">{getUnitIcon(unitType)} {unitType}</span>
-                <span className="tabular-nums text-emerald-300">${UNIT_COSTS[unitType]}</span>
-              </button>
-            ))}
-            <button
-              type="button"
-              className="focus-ring min-h-10 w-full rounded-xl text-xs font-bold text-slate-400 transition hover:bg-slate-800 hover:text-white"
-              onClick={() => setFactoryMenu(null)}
-            >
-              Cancel
-            </button>
-          </div>
-        </div>,
-        document.body
+      {factoryMenu && !winner && (
+        <FactoryMenu
+          screenX={factoryMenu.screenX}
+          screenY={factoryMenu.screenY}
+          funds={resources.Red}
+          ap={actionPoints.Red}
+          onBuy={handleBuyUnit}
+          onDismiss={() => setFactoryMenu(null)}
+        />
       )}
-
-
     </div>
   );
 };

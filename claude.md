@@ -298,7 +298,9 @@ On `lg+` screens the game uses a three-column layout that fills `100dvh`:
 - **Center** (`flex-1`): 3D board with floating command feed, grid label, responsive minimap, loading state, and game-result overlay
 - **Right HUD** (`lg:w-56 xl:w-64`): selected-unit health/stats and a compact camera/gameplay field guide
 
-On mobile the battlefield is deliberately first (`order-1`) at `58dvh` with a 420px minimum, followed by the status/AI cards and then unit intel/field guide. Factory and action popovers become full-width bottom sheets on narrow screens.
+On mobile the battlefield is deliberately first (`order-1`) at `58dvh` with a 420px minimum, followed by the status/AI cards and then unit intel/field guide. The factory menu becomes a bottom sheet on narrow screens. On short screens only the unit list scrolls, keeping funds, AP and the close button visible.
+
+Factory orders use a native dialog. Click a row to produce a unit, or use the up and down arrows and press Enter. Escape, the close button or a tap outside dismisses the menu. The menu closes if the factory becomes occupied. The six frames of `factory-models.webp` show Infantry, Tank, Artillery, Chopper, Support Truck and the factory in that order. They are pre-rendered from the Red team's 3D geometry to avoid additional WebGL contexts.
 
 Key CSS entry points:
 - `html, body, #root { height: 100% }` in `src/index.css`
@@ -323,6 +325,7 @@ src/
 │   ├── useUnitMoves.ts       # Per-unit animation lifetimes and reduced motion
 │   ├── UnitGauges.tsx        # Screen-space health bars and cooldowns
 │   ├── AttackPreviewPanel.tsx # Compare damage and return fire before attacking
+│   ├── FactoryMenu.tsx       # Production costs, unit roles and purchase availability
 │   ├── LocationPicker.tsx    # Interactive MapLibre world map in the Lobby — click/drag marker or use presets
 │   ├── MapLibreBackdrop.tsx  # OSM raster map behind the 3D canvas; ResizeObserver init; setCamera() handle
 │   └── MinimapOverlay.tsx    # MapLibre minimap (terrain polygons + unit dots)
@@ -465,7 +468,7 @@ const [selection, setSelection] = useState<{
 const [actionPoints, setActionPoints] = useState<Record<Player, number>>({ Red: 5, Blue: 5 });
 const [unitCooldowns, setUnitCooldowns] = useState<Record<string, number>>({});
 const [resources, setResources] = useState<Record<Player, number>>({ Red: 1000, Blue: 1000 });
-const [menuAnchor, setMenuAnchor] = useState<{ left: number; top: number; openAbove: boolean } | null>(null);
+const [factoryMenu, setFactoryMenu] = useState<{ x: number; y: number; screenX: number; screenY: number } | null>(null);
 const [isAIEnabled, setIsAIEnabled] = useState(false);
 const [aiDifficulty, setAiDifficulty] = useState<'easy' | 'medium' | 'hard'>('medium');
 const [attackEvent, setAttackEvent] = useState<{ attackerPos: [number, number]; defenderPos: [number, number]; timestamp: number; hasCounter: boolean } | null>(null);

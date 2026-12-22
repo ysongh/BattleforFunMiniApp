@@ -1,7 +1,7 @@
 import type { Unit, Tile, UnitType, City } from '../types/game';
 import { GRID_SIZE, HEAL_RANGE, UNIT_COSTS } from './constants';
 import { applyAttack, calculateDamage, previewAttack } from './combat';
-import { planMovement } from './grid';
+import { inAttackRange, planMovement } from './grid';
 import { createUnit } from './units';
 import { healUnit, missingHealth, transportTargets, transportUnit } from './support';
 
@@ -214,11 +214,8 @@ export const computeAIAction = (ctx: AIContext): AIAction | null => {
 
   // Pick a unit — prefer those that can attack
   let chosen: { unit: Unit; x: number; y: number };
-  const canAttack = available.filter(({ unit, x, y }) =>
-    unit.attackRange > 0 && redUnits.some(red => {
-      const dist = Math.abs(red.x - x) + Math.abs(red.y - y);
-      return dist <= unit.attackRange;
-    })
+  const canAttack = available.filter(({ unit }) =>
+    redUnits.some(red => inAttackRange(unit, red.x, red.y))
   );
 
   if (!canAttack.length) {
@@ -242,10 +239,7 @@ export const computeAIAction = (ctx: AIContext): AIAction | null => {
   const { unit, x: ux, y: uy } = chosen;
 
   // Try to attack first
-  const attackTargets = redUnits.filter(red => {
-    const dist = Math.abs(red.x - ux) + Math.abs(red.y - uy);
-    return dist <= unit.attackRange;
-  });
+  const attackTargets = redUnits.filter(red => inAttackRange(unit, red.x, red.y));
 
   if (attackTargets.length > 0 && unit.attackRange > 0) {
     let target: typeof attackTargets[0];

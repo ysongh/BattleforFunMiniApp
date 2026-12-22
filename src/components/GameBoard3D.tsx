@@ -7,6 +7,8 @@ import type { MapLibreBackdropHandle } from './MapLibreBackdrop';
 import { type ActiveMoves, type UnitMove, sampleMove } from '../lib/movement';
 import { MovementTrail } from './MovementTrail';
 import { terrainGeometry } from './terrainModels';
+import type { EnemyRange } from '../lib/grid';
+import EnemyRangeOverlay from './EnemyRangeOverlay';
 import { UnitGauges, PositionGauges, type GaugeAnchors } from './UnitGauges';
 import { FIGURE_Y, targetColors, UnitModel, UnitPiece } from './UnitPiece';
 
@@ -343,7 +345,7 @@ interface GridSceneProps extends GameBoard3DProps {
 }
 
 function GridScene({
-  grid, selectedUnit, movementRange, targets, unitCooldowns, now,
+  grid, selectedUnit, movementRange, targets, unitCooldowns, now, enemyRange, onEnemyHover,
   onTileClick, onPreview, attackEvent, mapBackdropRef, hoveredTile, setHoveredTile, moves = {},
 }: GridSceneProps) {
   const moveSet = new Set(movementRange.map(([x, y]) => `${x},${y}`));
@@ -461,6 +463,8 @@ function GridScene({
         maxDistance={24 * SCALE}
       />
 
+      {enemyRange && <EnemyRangeOverlay range={enemyRange} movement={movementRange} />}
+
       {grid.map(row =>
         row.map(tile => {
           const [tx, ty] = tile.position;
@@ -494,10 +498,12 @@ function GridScene({
                 e.stopPropagation();
                 setHoveredTile(key);
                 if (unit && targetAction === 'attack') onPreview(unit.id);
+                if (unit?.player === 'Blue' && e.pointerType === 'mouse') onEnemyHover?.(unit.id);
               }}
               onPointerOut={(e: ThreeEvent<PointerEvent>) => {
                 e.stopPropagation();
                 setHoveredTile(prev => prev === key ? null : prev);
+                if (unit?.player === 'Blue') onEnemyHover?.(null);
               }}
             />
           );
@@ -578,6 +584,8 @@ export interface GameBoard3DProps {
   grid: Tile[][];
   selectedUnit: Unit | null;
   movementRange: [number, number][];
+  enemyRange: EnemyRange | null;
+  onEnemyHover?: (unitId: string | null) => void;
   targets: ReadonlyMap<string, BoardTarget>;
   previewId?: string;
   onPreview: (unitId: string) => void;
@@ -628,6 +636,7 @@ export default function GameBoard3D(props: GameBoard3DProps) {
         anchors={gauges}
         grid={props.grid}
         selectedUnit={props.selectedUnit}
+        enemyRange={props.enemyRange}
         targets={props.targets}
         previewId={props.previewId}
         onPreview={props.onPreview}

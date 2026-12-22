@@ -151,6 +151,43 @@ button,
   color: white;
 }
 
+.range-swatch {
+  width: 14px;
+  height: 12px;
+  border-radius: 3px;
+  border: 1px solid #ff982d;
+  background: repeating-linear-gradient(-45deg, #ff9a164f 0 3px, #ff982d 3px 5px);
+}
+
+.range-swatch.direct {
+  background: #ef8200;
+}
+
+.range-swatch.overlap {
+  border-color: #ff715a;
+  background:
+    repeating-linear-gradient(-45deg, transparent 0 3px, #ff715a 3px 5px),
+    repeating-linear-gradient(45deg, #ff452f69 0 3px, #ff715a 3px 5px);
+}
+
+.unit-gauge[data-range-source]:not([data-target]) {
+  box-shadow: 0 0 0 2px #ffbb36, 0 2px 5px #411905aa;
+}
+
+.threat-warning {
+  position: absolute;
+  right: calc(100% - 1px);
+  top: 50%;
+  transform: translateY(-50%);
+  color: #ffb938;
+  background: #10192b;
+  border-radius: 4px;
+}
+
+.unit-gauge[data-threats]:not([data-threats="1"]) .threat-warning {
+  color: #ff7056;
+}
+
 .unit-gauge[data-inspect] {
   z-index: 1;
   min-width: 40px;

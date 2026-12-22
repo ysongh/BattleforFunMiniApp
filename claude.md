@@ -30,6 +30,7 @@ BattleforFunMiniApp is a turn-based strategy game inspired by Advance Wars, buil
 - Both sides travel along terrain-aware routes. Infantry walk, tanks, artillery and trucks roll with dust trails, and choppers lift and bank. The base, health bar and minimap marker follow the same path.
 - Blue tiles mark movement options. A gold ring marks the selected unit. Attackable enemies have red rings and clickable damage badges. A skull marks a lethal hit. When a Support Truck is selected, injured allies in range have green rings and heart badges showing the HP they will recover. Load and Unload switch to purple markers for eligible Infantry or open land.
 - **Attack preview** shows the selected target's HP after the hit and the attacker's HP after any counterattack. The preview replaces the command feed while targets are available. A cyan outline identifies the target being previewed.
+- **Enemy range** combines shots from the current tile and from every legal move for Infantry, Tanks and Choppers. When inspecting one of these units, solid orange marks its weapon range in place and stripes show additional tiles it could hit after moving. Artillery can only fire in place. In the combined view, orange stripes mean one attacker and red crosshatching means two or more distinct attackers. Warning triangles flag exposed Red units. The preview includes units on cooldown, excludes unarmed Support Trucks and passengers, and stays visible while planning movement.
 - **Hover Highlight**: Mousing over any tile shows a white semi-transparent overlay
 - **City Capture & Funds**: Infantry can capture neutral/enemy cities; capturing awards $1000
 - **Counter-Attack System**: Close-range enemies (Infantry, Tank) retaliate when attacked; damage uses the same formula as a normal attack. Counter-attacks apply symmetrically — both when the player attacks AI units and when the AI attacks player units
@@ -184,6 +185,7 @@ Game.tsx (state, logic)
 ├── GameBoard3D.tsx (absolute z:1 — transparent Canvas + OrbitControls)
 │   ├── SceneClear (useThree — sets gl.setClearColor(0,0,0,0) + scene.background=null)
 │   ├── GridScene (ambientLight, directionalLight, OrbitControls)
+│   │   ├── EnemyRangeOverlay (one transparent ground plane with a range texture)
 │   │   ├── useFrame → computes bearing/pitch → calls mapBackdropRef.setCamera()
 │   │   ├── Tile3D × N² (one per grid cell, where N = GRID_SIZE)
 │   │   │   ├── Invisible ground hitbox
@@ -198,6 +200,7 @@ Game.tsx (state, logic)
 │   │   └── ImpactFlash × 1-2 (yellow plane burst at impact point; two shown when counter-attack occurs)
 │   └── UnitGauges (DOM overlay positioned by PositionGauges)
 ├── AttackPreviewPanel.tsx (active target and counterattack)
+├── EnemyRangePanel.tsx (inspected enemy or combined range key)
 └── MinimapOverlay.tsx (unit position minimap)
 ```
 
@@ -325,6 +328,8 @@ src/
 │   ├── useUnitMoves.ts       # Per-unit animation lifetimes and reduced motion
 │   ├── UnitGauges.tsx        # Screen-space health bars and cooldowns
 │   ├── AttackPreviewPanel.tsx # Compare damage and return fire before attacking
+│   ├── EnemyRangeOverlay.tsx # Draw enemy coverage on the 3D board
+│   ├── EnemyRangePanel.tsx   # Show enemy reach, cooldown and exposed unit count
 │   ├── FactoryMenu.tsx       # Production costs, unit roles and purchase availability
 │   ├── LocationPicker.tsx    # Interactive MapLibre world map in the Lobby — click/drag marker or use presets
 │   ├── MapLibreBackdrop.tsx  # OSM raster map behind the 3D canvas; ResizeObserver init; setCamera() handle
@@ -365,6 +370,8 @@ npm run dev
 
 ### Player Turn (Red)
 
+Before selecting a Red unit, hover over a Blue unit to preview its range or tap it to pin the preview. Choose **All** in the preview or **Enemy range** in the header to see combined coverage. Use **×**, **Escape** or the active header button to dismiss it. Inspecting costs no AP. Tapping a marked attack target still fires immediately.
+
 1. **Select a Unit**: Click on one of your red units in the 3D scene
 2. **Move**: Click a blue-highlighted tile to move there
 3. Compare damage by hovering over an enemy, focusing a red badge with Tab or using the preview arrows. This costs no AP. Tap a red-marked enemy or its badge to attack immediately. The targets refresh as units move.
@@ -395,6 +402,8 @@ interface GameBoard3DProps {
   grid: Tile[][];
   selectedUnit: Unit | null;
   movementRange: [number, number][];
+  enemyRange: EnemyRange | null;
+  onEnemyHover?: (unitId: string | null) => void;
   targets: ReadonlyMap<string, BoardTarget>;
   previewId?: string;
   onPreview: (unitId: string) => void;

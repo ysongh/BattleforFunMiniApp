@@ -4,13 +4,14 @@ import type { AttackPreview, BoardTarget, UnitType, Player, City, Unit, Tile, Ta
 import { computeAIAction } from '../lib/ai';
 import { applyAttack, countPlayerUnits, previewAttack } from '../lib/combat';
 import { GRID_SIZE, setGridSize, COOLDOWN_DURATION, AP_REGEN_INTERVAL, AI_ACTION_INTERVAL, MAX_AP, UNIT_COSTS, HEAL_AMOUNT, HEAL_RANGE } from '../lib/constants';
-import { planMovement, generateInitialGrid, vacateTile, calculateAttackRange as calcAttackRange } from '../lib/grid';
+import { planMovement, generateInitialGrid, vacateTile, calculateAttackRange as calcAttackRange, enemyAttackRange, canActAfterMoving } from '../lib/grid';
 import { createUnit } from '../lib/units';
 import { boardingRoutes, boardInfantry, healTargets, healUnit, transportTargets, transportUnit } from '../lib/support';
 import { useUnitMoves } from '../components/useUnitMoves';
 import FactoryMenu from '../components/FactoryMenu';
 import GameBoard3D from '../components/GameBoard3D';
 import AttackPreviewPanel from '../components/AttackPreviewPanel';
+import EnemyRangePanel from '../components/EnemyRangePanel';
 import MinimapOverlay from '../components/MinimapOverlay';
 import MapLibreBackdrop, { type MapLibreBackdropHandle } from '../components/MapLibreBackdrop';
 import { fetchRealTerrain } from '../lib/realMap';
@@ -33,6 +34,7 @@ import {
   IconBolt,
   IconArrowLeft,
   IconMapPin,
+  IconRadar,
   IconMouse,
   IconVolume,
   IconVolumeOff,
@@ -109,6 +111,7 @@ const Game = () => {
   const [selection, setSelection] = useState<{
     unitId: string; x: number; y: number; justMoved: boolean; transport?: boolean; previewId?: string;
   } | null>(null);
+  const [rangeView, setRangeView] = useState<{ mode: 'all' } | { mode: 'hover' | 'pinned'; id: string } | null>(null);
   const [gameStatus, setGameStatus] = useState<string>('Select a unit to act');
   const [resources, setResources] = useState<Record<Player, number>>({ Red: 1000, Blue: 1000 });
 
@@ -136,7 +139,11 @@ const Game = () => {
     () => selectedUnit && !justMoved && !choosingTransport ? planMovement(selectedUnit, grid) : undefined,
     [selectedUnit, justMoved, choosingTransport, grid],
   );
-  const movementRange = movement?.destinations ?? [];
+  const movementRange = useMemo(() => movement?.destinations ?? [], [movement]);
+  const enemyRange = useMemo(() => rangeView
+    ? enemyAttackRange(grid, rangeView.mode === 'all' ? undefined : rangeView.id)
+    : null, [grid, rangeView]);
+  const pinnedRange = rangeView !== null && rangeView.mode !== 'hover';
   const targets = new Map<string, BoardTarget>();
   const previews: AttackPreview[] = [];
   let canBoard = false;
@@ -169,6 +176,19 @@ const Game = () => {
   const [factoryMenu, setFactoryMenu] = useState<{
     x: number; y: number; screenX: number; screenY: number;
   } | null>(null);
+
+  useEffect(() => {
+    if (rangeView && !enemyRange) setRangeView(null);
+  }, [rangeView, enemyRange]);
+
+  useEffect(() => {
+    if (!rangeView || factoryMenu) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setRangeView(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [rangeView, factoryMenu]);
 
   // The AI can occupy the factory while the player is comparing units.
   useEffect(() => {
@@ -432,6 +452,7 @@ const Game = () => {
       return;
     }
 
+    if (rangeView?.mode === 'hover') setRangeView(null);
     setSelection({ unitId: unit.id, x, y, justMoved: false });
     playSelect(isMuted);
     if (unit.type === 'Support Truck') {
@@ -447,7 +468,17 @@ const Game = () => {
   const handleTileClick = (x: number, y: number, screenX = window.innerWidth / 2, screenY = window.innerHeight / 2) => {
     if (traveling || gameOverRef.current || factoryMenu) return;
 
+    const clicked = grid[y][x].unit;
+    const target = targets.get(`${x},${y}`);
+    // An attack badge or model always keeps its existing one-tap order.
+    if (clicked?.player === 'Blue' && !target && !choosingTransport) {
+      const same = rangeView?.mode === 'pinned' && rangeView.id === clicked.id;
+      setRangeView(same ? null : { mode: 'pinned', id: clicked.id });
+      return;
+    }
+
     if (!selectedUnit) {
+      if (!clicked && rangeView?.mode !== 'all') setRangeView(null);
       if (canProduce(grid[y][x])) {
         setFactoryMenu({ x, y, screenX, screenY });
         return;
@@ -460,7 +491,6 @@ const Game = () => {
     }
 
     // Truck orders take priority over moves onto empty drop tiles.
-    const target = targets.get(`${x},${y}`);
     const action = target?.action;
     if (choosingTransport) {
       if (action === 'load' || action === 'unload') handleSupport(selectedUnit, x, y, action);
@@ -482,7 +512,6 @@ const Game = () => {
       return;
     }
 
-    const clicked = grid[y][x].unit;
     if (selectedUnit.type === 'Infantry' && clicked?.type === 'Support Truck' && clicked.player === selectedUnit.player) {
       if (!justMoved) handleUnitSelect(x, y);
       setGameStatus(clicked.passenger ? 'Truck full · Unload first' : moves[clicked.id] ? 'Truck still moving' : 'Truck out of reach');
@@ -530,8 +559,7 @@ const Game = () => {
     setActionPoints(prev => ({ ...prev, Red: prev.Red - 1 }));
     setGameStatus(unit.type === 'Artillery' ? 'Artillery moved · Recharging' : `${unit.type} moved`);
 
-    // Artillery commits its entire action to movement, even if a target is in range.
-    const canFollowUp = unit.type !== 'Artillery' && unitTargets(updatedUnit, updatedGrid).length > 0;
+    const canFollowUp = canActAfterMoving(unit) && unitTargets(updatedUnit, updatedGrid).length > 0;
     const canTransport = boardingRoutes(updatedUnit, updatedGrid).size > 0 || transportTargets(updatedUnit, updatedGrid).length > 0;
     if (canFollowUp || canTransport || capturableCity(updatedGrid[y][x])) {
       setSelection({ unitId: unit.id, x, y, justMoved: true });
@@ -733,7 +761,8 @@ const Game = () => {
 
   const redUnitCount = countPlayerUnits(grid, 'Red');
   const blueUnitCount = countPlayerUnits(grid, 'Blue');
-  const selectedCooldown = selectedUnit ? getCooldownRemaining(selectedUnit.id) : 0;
+  const intelUnit = selectedUnit ?? enemyRange?.source;
+  const intelCooldown = intelUnit ? getCooldownRemaining(intelUnit.id) : 0;
   const winner: Player | null = gameStatus === 'Red wins!' ? 'Red' : gameStatus === 'Blue wins!' ? 'Blue' : null;
 
   return (
@@ -765,16 +794,30 @@ const Game = () => {
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={() => setIsMuted(m => !m)}
-          className="focus-ring flex min-h-9 items-center gap-2 rounded-lg border border-slate-700/70 bg-slate-900/80 px-2.5 text-xs font-bold text-slate-300 transition hover:border-slate-600 hover:text-white"
-          title={isMuted ? 'Unmute' : 'Mute'}
-          aria-label={isMuted ? 'Unmute game audio' : 'Mute game audio'}
-        >
-          {isMuted ? <IconVolumeOff size={16} aria-hidden="true" /> : <IconVolume size={16} aria-hidden="true" />}
-          <span className="hidden sm:inline">{isMuted ? 'Muted' : 'Sound on'}</span>
-        </button>
+        <div className="flex shrink-0 items-center gap-2">
+          <button
+            type="button"
+            className="focus-ring flex min-h-9 items-center gap-1.5 rounded-lg border border-slate-700/70 bg-slate-900/80 px-2.5 text-slate-200 transition hover:border-orange-300/70 aria-pressed:border-orange-300/70 aria-pressed:bg-orange-400/20 aria-pressed:text-orange-200"
+            aria-label="Enemy range"
+            aria-pressed={pinnedRange}
+            title={pinnedRange ? 'Hide enemy range (Esc)' : 'Show enemy attack ranges including possible moves'}
+            onClick={() => setRangeView(pinnedRange ? null : { mode: 'all' })}
+            disabled={!!winner || terrainLoading}
+          >
+            <IconRadar size={17} className="text-orange-300" aria-hidden="true" />
+            <span className="text-xs font-bold max-[365px]:capitalize"><span className="max-[365px]:hidden">Enemy </span>range</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setIsMuted(m => !m)}
+            className="focus-ring flex min-h-9 items-center gap-2 rounded-lg border border-slate-700/70 bg-slate-900/80 px-2.5 text-xs font-bold text-slate-300 transition hover:border-slate-600 hover:text-white"
+            title={isMuted ? 'Unmute' : 'Mute'}
+            aria-label={isMuted ? 'Unmute game audio' : 'Mute game audio'}
+          >
+            {isMuted ? <IconVolumeOff size={16} aria-hidden="true" /> : <IconVolume size={16} aria-hidden="true" />}
+            <span className="hidden sm:inline">{isMuted ? 'Muted' : 'Sound on'}</span>
+          </button>
+        </div>
       </header>
 
       {/* Main layout: sidebar + board + sidebar on desktop */}
@@ -905,6 +948,10 @@ const Game = () => {
             grid={grid}
             selectedUnit={selectedUnit}
             movementRange={movementRange}
+            enemyRange={enemyRange}
+            onEnemyHover={selectedUnit || pinnedRange || factoryMenu || winner ? undefined : id => {
+              setRangeView(prev => prev && prev.mode !== 'hover' ? prev : id ? { mode: 'hover', id } : null);
+            }}
             targets={targets}
             previewId={activePreview?.defender.id}
             onPreview={showPreview}
@@ -915,20 +962,34 @@ const Game = () => {
             mapBackdropRef={mapBackdropRef}
           />
 
-          {activePreview ? (
+          {activePreview && (
             <AttackPreviewPanel previews={previews} active={activePreview} onPreview={showPreview} />
-          ) : (
-            <div className="pointer-events-none absolute left-3 top-3 z-20 max-w-[calc(100%-7rem)] rounded-lg border border-white/15 bg-slate-950/78 px-3 py-2 shadow-xl backdrop-blur-md sm:max-w-sm">
-              <p className="text-[8px] font-black uppercase tracking-[0.16em] text-cyan-300">Command feed</p>
-              <p className="mt-0.5 truncate text-xs font-bold text-white">
-                {choosingTransport ? (passenger ? 'Choose a drop-off tile' : 'Choose Infantry to board') : gameStatus}
-              </p>
-            </div>
           )}
-
-          <div className="pointer-events-none absolute right-3 top-3 z-20 hidden items-center gap-2 rounded-lg border border-white/15 bg-slate-950/78 px-3 py-2 text-[10px] font-bold text-slate-200 shadow-xl backdrop-blur-md sm:flex">
-            <IconMapPin size={13} className="text-cyan-300" aria-hidden="true" />
-            {MAP_SIZE}×{MAP_SIZE} GRID
+          <div className="@container pointer-events-none absolute inset-x-3 top-3 z-20 flex items-start justify-between gap-2">
+            {!activePreview && (
+              <div className={`min-w-0 max-w-sm rounded-lg border border-white/15 bg-slate-950/78 px-3 py-2 shadow-xl backdrop-blur-md ${enemyRange ? '@max-[400px]:hidden' : ''}`}>
+                <p className="text-[8px] font-black uppercase tracking-[0.16em] text-cyan-300">Command feed</p>
+                <p className="mt-0.5 text-xs font-bold text-white">
+                  {choosingTransport ? (passenger ? 'Choose a drop-off tile' : 'Choose Infantry to board') : gameStatus}
+                </p>
+              </div>
+            )}
+            {enemyRange ? (
+              <div className={`ml-auto shrink-0 ${activePreview ? '@max-[540px]:hidden' : ''}`}>
+                <EnemyRangePanel
+                  range={enemyRange}
+                  cooldown={enemyRange.source ? getCooldownRemaining(enemyRange.source.id) : 0}
+                  hovering={rangeView?.mode === 'hover'}
+                  onShowAll={() => setRangeView({ mode: 'all' })}
+                  onClose={() => setRangeView(null)}
+                />
+              </div>
+            ) : (
+              <div className="ml-auto hidden shrink-0 items-center gap-2 rounded-lg border border-white/15 bg-slate-950/78 px-3 py-2 text-[10px] font-bold text-slate-200 shadow-xl backdrop-blur-md sm:flex">
+                <IconMapPin size={13} className="text-cyan-300" aria-hidden="true" />
+                {MAP_SIZE}×{MAP_SIZE} GRID
+              </div>
+            )}
           </div>
 
           <MinimapOverlay grid={grid} moves={moves} />
@@ -1029,19 +1090,19 @@ const Game = () => {
           <section className="hud-panel rounded-xl p-3.5" aria-labelledby="unit-intel-heading">
             <div className="mb-3 flex items-center justify-between gap-3">
               <p id="unit-intel-heading" className="hud-label">Unit intel</p>
-              {selectedUnit && <span className="text-[9px] font-black uppercase tracking-wider text-cyan-300">Selected</span>}
+              {intelUnit && <span className="text-[9px] font-black uppercase tracking-wider text-cyan-300">{intelUnit.player === 'Blue' ? 'Enemy' : 'Selected'}</span>}
             </div>
 
-            {selectedUnit ? (
+            {intelUnit ? (
               <div>
                 <div className="flex items-center gap-3">
-                  <span className="grid h-10 w-10 place-items-center rounded-xl border border-rose-400/25 bg-rose-400/10">
-                    {getUnitIcon(selectedUnit.type)}
+                  <span className={`grid h-10 w-10 place-items-center rounded-xl border ${intelUnit.player === 'Blue' ? 'border-blue-400/25 bg-blue-400/10' : 'border-rose-400/25 bg-rose-400/10'}`}>
+                    {getUnitIcon(intelUnit.type)}
                   </span>
                   <div className="min-w-0">
-                    <p className="font-black text-white">{selectedUnit.type}</p>
+                    <p className="font-black text-white">{intelUnit.type}</p>
                     <p className="mt-0.5 text-[10px] text-slate-500">
-                      Grid {selectedUnit.position[0] + 1}, {selectedUnit.position[1] + 1}
+                      Grid {intelUnit.position[0] + 1}, {intelUnit.position[1] + 1}
                     </p>
                   </div>
                 </div>
@@ -1049,22 +1110,22 @@ const Game = () => {
                 <div className="mt-4">
                   <div className="mb-1.5 flex items-center justify-between text-[10px] font-bold">
                     <span className="text-slate-500">Integrity</span>
-                    <span className="tabular-nums text-white">{selectedUnit.health} HP</span>
+                    <span className="tabular-nums text-white">{intelUnit.health} HP</span>
                   </div>
                   <div className="h-1.5 overflow-hidden rounded-full bg-slate-800">
                     <div
-                      className={`h-full rounded-full ${selectedUnit.health > 55 ? 'bg-emerald-400' : selectedUnit.health > 25 ? 'bg-amber-400' : 'bg-rose-400'}`}
-                      style={{ width: `${selectedUnit.health}%` }}
+                      className={`h-full rounded-full ${intelUnit.health > 55 ? 'bg-emerald-400' : intelUnit.health > 25 ? 'bg-amber-400' : 'bg-rose-400'}`}
+                      style={{ width: `${intelUnit.health}%` }}
                     />
                   </div>
                 </div>
 
                 <div className="mt-4 grid grid-cols-2 gap-2">
                   {[
-                    supporting ? ['HEAL', `+${HEAL_AMOUNT}`] : ['ATK', selectedUnit.attack],
-                    ['DEF', selectedUnit.defense],
-                    ['MOVE', selectedUnit.moveRange],
-                    ['RANGE', supporting ? HEAL_RANGE : selectedUnit.attackRange],
+                    intelUnit.type === 'Support Truck' ? ['HEAL', `+${HEAL_AMOUNT}`] : ['ATK', intelUnit.attack],
+                    ['DEF', intelUnit.defense],
+                    ['MOVE', intelUnit.moveRange],
+                    intelUnit.type === 'Support Truck' ? ['HEAL RANGE', HEAL_RANGE] : ['RANGE', intelUnit.attackRange],
                   ].map(([label, value]) => (
                     <div key={label} className="rounded-lg border border-slate-700/60 bg-slate-950/35 px-2.5 py-2">
                       <p className="text-[9px] font-black tracking-wider text-slate-600">{label}</p>
@@ -1086,9 +1147,9 @@ const Game = () => {
                   </div>
                 )}
 
-                {selectedCooldown > 0 && (
+                {intelCooldown > 0 && (
                   <p className="mt-3 rounded-lg border border-amber-400/20 bg-amber-400/[0.07] px-2.5 py-2 text-[10px] font-bold text-amber-200">
-                    Recharging · {selectedCooldown}s
+                    Recharging · {intelCooldown}s
                   </p>
                 )}
               </div>
@@ -1096,7 +1157,7 @@ const Game = () => {
               <div className="rounded-xl border border-dashed border-slate-700 bg-slate-950/25 px-3 py-5 text-center">
                 <IconTarget size={22} className="mx-auto text-slate-600" aria-hidden="true" />
                 <p className="mt-2 text-xs font-bold text-slate-300">No unit selected</p>
-                <p className="mt-1 text-[10px] leading-4 text-slate-500">Choose a Red unit to inspect its combat profile.</p>
+                <p className="mt-1 text-[10px] leading-4 text-slate-500">Choose a Red unit to act or a Blue unit to inspect its range.</p>
               </div>
             )}
           </section>
@@ -1122,6 +1183,7 @@ const Game = () => {
 
             <ol className="mt-4 space-y-2.5">
               {[
+                'Tap a Blue unit to see where it can attack, including after moving. Enemy range shows all threats.',
                 'Select a Red unit on the battlefield.',
                 'Move on blue tiles. Red badges show damage. Tap a target to attack.',
                 'Artillery can move or attack once per cooldown.',

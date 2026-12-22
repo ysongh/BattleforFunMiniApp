@@ -139,41 +139,74 @@ export function planMovement(unit: Unit, grid: Tile[][]) {
 
 export const calculateMovementRange = (unit: Unit, grid: Tile[][]) => planMovement(unit, grid).destinations;
 
-export const calculateAttackRange = (unit: Unit, grid: Tile[][]): [number, number][] => {
-  const [x, y] = unit.position;
-  const range = unit.attackRange;
-  const validAttacks: [number, number][] = [];
+// Artillery spends its whole action moving. Other units can follow up, including truck orders.
+export const canActAfterMoving = (unit: Unit) => unit.type !== 'Artillery';
 
-  for (let dx = -range; dx <= range; dx++) {
-    for (let dy = -range; dy <= range; dy++) {
-      const nx = x + dx;
-      const ny = y + dy;
-      if (nx < 0 || nx >= GRID_SIZE || ny < 0 || ny >= GRID_SIZE) continue;
-      if (grid[ny][nx].unit === null || grid[ny][nx].unit?.player === unit.player) continue;
-      const distance = Math.abs(dx) + Math.abs(dy);
-      if (distance <= range) {
-        validAttacks.push([nx, ny]);
+export function inAttackRange(unit: Unit, x: number, y: number) {
+  const distance = Math.abs(unit.position[0] - x) + Math.abs(unit.position[1] - y);
+  return unit.attack > 0 && distance > 0 && distance <= unit.attackRange;
+}
+
+// Range includes empty tiles a unit might move onto. Only opposing pieces
+// within that footprint are valid attack orders.
+function attackTiles(unit: Unit, grid: Tile[][]) {
+  const [x, y] = unit.position;
+  const tiles: Tile[] = [];
+  for (let nx = x - unit.attackRange; nx <= x + unit.attackRange; nx++) {
+    for (let ny = y - unit.attackRange; ny <= y + unit.attackRange; ny++) {
+      const tile = grid[ny]?.[nx];
+      if (tile && inAttackRange(unit, nx, ny)) tiles.push(tile);
+    }
+  }
+  return tiles;
+}
+
+export const calculateAttackRange = (unit: Unit, grid: Tile[][]): [number, number][] =>
+  attackTiles(unit, grid).filter(tile => tile.unit && tile.unit.player !== unit.player).map(tile => tile.position);
+
+function threatenedTiles(unit: Unit, grid: Tile[][]) {
+  // Multiple firing positions still count as a single attacker on each tile.
+  const tiles = new Set(attackTiles(unit, grid));
+  if (canActAfterMoving(unit)) {
+    for (const position of calculateMovementRange(unit, grid)) {
+      for (const tile of attackTiles({ ...unit, position }, grid)) tiles.add(tile);
+    }
+    const [x, y] = unit.position;
+    tiles.delete(grid[y][x]);
+  }
+  return tiles;
+}
+
+export function enemyAttackRange(grid: Tile[][], unitId?: string) {
+  const counts = grid.map(row => row.map(() => 0));
+  let source: Unit | null = null;
+  let attackers = 0;
+  let exposed = 0;
+  for (const row of grid) {
+    for (const { unit } of row) {
+      if (unit?.player !== 'Blue' || (unitId && unit.id !== unitId)) continue;
+      if (unitId) source = unit;
+      if (!unit.attackRange || !unit.attack) continue;
+      attackers++;
+      for (const tile of threatenedTiles(unit, grid)) {
+        const [x, y] = tile.position;
+        if (tile.unit?.player === 'Red' && counts[y][x] === 0) exposed++;
+        counts[y][x]++;
       }
     }
   }
+  // A destroyed or embarked unit no longer has an independent position.
+  if (unitId && !source) return null;
+  return { counts, source, attackers, exposed };
+}
 
-  return validAttacks;
-};
+export type EnemyRange = NonNullable<ReturnType<typeof enemyAttackRange>>;
 
 export const findEnemiesInRange = (unit: Unit, ux: number, uy: number, grid: Tile[][]): { unit: Unit; x: number; y: number }[] => {
   const enemies: { unit: Unit; x: number; y: number }[] = [];
-  if (unit.attackRange <= 0) return enemies;
-  for (let dy = -unit.attackRange; dy <= unit.attackRange; dy++) {
-    for (let dx = -unit.attackRange; dx <= unit.attackRange; dx++) {
-      const nx = ux + dx;
-      const ny = uy + dy;
-      if (nx < 0 || nx >= GRID_SIZE || ny < 0 || ny >= GRID_SIZE) continue;
-      if (Math.abs(dx) + Math.abs(dy) > unit.attackRange) continue;
-      const target = grid[ny]?.[nx]?.unit;
-      if (target && target.player !== unit.player) {
-        enemies.push({ unit: target, x: nx, y: ny });
-      }
-    }
+  for (const tile of attackTiles({ ...unit, position: [ux, uy] }, grid)) {
+    const [x, y] = tile.position;
+    if (tile.unit && tile.unit.player !== unit.player) enemies.push({ unit: tile.unit, x, y });
   }
   return enemies;
 };

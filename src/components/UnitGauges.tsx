@@ -1,10 +1,11 @@
-import { IconArrowDown, IconHeartPlus, IconSkull, IconTarget, IconUserPlus } from '@tabler/icons-react';
+import { IconAlertTriangleFilled, IconArrowDown, IconHeartPlus, IconSkull, IconTarget, IconUserPlus } from '@tabler/icons-react';
 import { useFrame } from '@react-three/fiber';
 import { type RefObject, useEffect, useRef, useState } from 'react';
 import { Vector3 } from 'three';
 import { type ActiveMoves, sampleMove } from '../lib/movement';
 import { healAmount } from '../lib/support';
 import type { AttackPreview, BoardTarget, City, Tile, Unit } from '../types/game';
+import type { EnemyRange } from '../lib/grid';
 
 export type GaugeAnchors = Map<HTMLDivElement, [number, number]>;
 
@@ -20,6 +21,7 @@ interface GaugeProps {
   anchors: RefObject<GaugeAnchors>;
   grid: Tile[][];
   selectedUnit: Unit | null;
+  enemyRange: EnemyRange | null;
   targets: ReadonlyMap<string, BoardTarget>;
   previewId?: string;
   onPreview: (unitId: string) => void;
@@ -54,7 +56,7 @@ function HealthGain({ health }: { health: number }) {
 
 // Keep every label in the same React tree as the rest of the HUD.
 export function UnitGauges({
-  anchors, grid, selectedUnit, targets, previewId, onPreview, onTileClick, hoveredTile, cooldowns, now, moves,
+  anchors, grid, selectedUnit, targets, enemyRange, previewId, onPreview, onTileClick, hoveredTile, cooldowns, now, moves,
 }: GaugeProps) {
   return grid.flatMap(row => row.map(({ unit, position, terrain }) => {
     const capture = terrain.isCity ? (terrain as City).captureProgress : 0;
@@ -67,6 +69,8 @@ export function UnitGauges({
     const color = health > 55 ? '#52f6b0' : health > 25 ? '#ffc457' : '#ff556b';
     const seconds = unit ? Math.ceil(((cooldowns[unit.id] ?? 0) - now) / 1000) : 0;
     const [x, y] = position;
+    const threats = unit?.player === 'Red' ? enemyRange?.counts[y][x] ?? 0 : 0;
+    const focused = unit && enemyRange?.source?.id === unit.id;
     const badge = target && badges[target];
     const healing = target === 'heal';
     const gain = unit && healing ? healAmount(unit) : 0;
@@ -86,9 +90,14 @@ export function UnitGauges({
         className="unit-gauge"
         data-inspect={inspect || undefined}
         data-target={target ?? undefined}
+        data-range-source={focused || undefined}
+        data-threats={threats || undefined}
         data-preview={(preview && preview.defender.id === previewId) || undefined}
-        aria-label={unit ? `${unit.player} ${unit.type}, ${health} HP${seconds > 0 ? `, ${seconds}s cooldown` : ''}${aboard}` : terrain.type}
+        aria-label={unit ? `${unit.player} ${unit.type}, ${health} HP${seconds > 0 ? `, ${seconds}s cooldown` : ''}${aboard}${threats ? `, in range of ${threats} ${threats === 1 ? 'enemy' : 'enemies'}` : ''}` : terrain.type}
       >
+        {threats > 0 && !target && (
+          <IconAlertTriangleFilled className="threat-warning" size={14} aria-hidden="true" />
+        )}
         {badge && (
           <button
             type="button"
